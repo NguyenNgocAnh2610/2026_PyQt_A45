@@ -1,184 +1,158 @@
 # Tiến trình phát triển A45
 
-Cập nhật: 2026-11-19. Nhật ký duy nhất của dự án; đọc cùng AGENTS.md trước khi làm.
-Chi tiết kỹ thuật nằm trong `docs/` (bản đồ tài liệu: README.md); file này chỉ ghi
-hiện trạng, quyết định, việc tiếp theo và lịch sử.
+Cập nhật: 2026-12-06. Nhật ký duy nhất của dự án; đọc cùng AGENTS.md trước khi làm.
+Chi tiết kỹ thuật nằm trong `docs/` (bản đồ tài liệu: README.md) và `Yeu cau gia thu.md` (yêu cầu phần mềm, bản đồ thanh
+ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc tiếp theo và lịch sử.
 
 ## Bắt đầu phiên làm việc tiếp theo
 - Kiểm tra `git status`; giữ nguyên thay đổi có sẵn của người dùng.
 - Thay đổi lớn/rủi ro: backup ZIP toàn project vào `.backup/` và kiểm tra trước khi sửa (AGENTS.md).
-- Phần cứng thật (người dùng xác nhận 2026-11-19): CPU **CPUv1.1 For DK_QDT** (slave **11** = 8 + công tắc ID, đã đọc
-  được bằng "Đọc thử Modbus"), 4 bo RLMatrix 8×4, 4 bo RLMUX 2×32 (A45 cần 1), 1 bo RLPW 12 rơ-le, mạch đo dòng; không
-  có bo switch. Chưa đi dây. Firmware: `D:\project\2026_DT_Chinh\ref\ref_AHung\A34_Phao37\Program\`.
-  Tài liệu: `docs/README.md` (mục lục). Bản đồ CPUv1.1: `docs/02_GIAO_THUC_MODBUS.md` mục 3.1; đề xuất sửa firmware và
-  bảng đi dây: `docs/04_FIRMWARE_VA_PHAN_CUNG.md` mục 9, 10.
-- Mục "Cần kiểm khi lên phần cứng thật" bên dưới là danh sách điểm giả định phải kiểm khi đi dây/chạy mạch.
+- **Căn cứ yêu cầu: `Yeu cau gia thu.md`** (người dùng hoàn thiện dần; cột Trạng thái ghi phần đã làm). Phần mềm PC đã sửa
+  theo bản 2026-11-25.
+- Phần cứng: CPU **CPUv1.1 For DK_QDT** (slave 11) + 1 RLPW (ID 3) + 4 RLMatrix (ID 6–9) + 4 RLMUX (ID 10–13) + module đo
+  dòng AC, dòng DC, áp AC (chung bus USART1 của CPU). Firmware: `D:\01_Projects\2026_DT_Chinh\PM_STM32\` (CPU đã sửa
+  2026-11-25; bo con chỉ cần đổi `SLAVE_ADDRESS`).
 - Người dùng cho phép dùng skill `multi-agent-orchestrator` cho cả việc code và ngoài code.
 
 ## Hiện trạng
 - **Đã có:**
-  - Login → MainWindow (Widgets + QML), 3 chế độ chạy, lưu phiên nguyên tử.
-  - Profile JSON dùng chung, kèm validator tập trung.
-  - Kết nối COM thật (Modbus RTU/UART); mở Modbus RTU tự xác minh CPU bằng FC03 → "Sẵn sàng · COM THẬT".
-  - Bản đồ thanh ghi theo firmware (`hardware.cpu_map`: CPUv1.0 / CPUv1.1), màn hình hai mảng theo bản đồ.
-  - Bộ chạy bài 1101K qua hai mảng STM32 (adapter `stm32`) trên COM ảo và **COM thật có cổng chặn**: tự kiểm tra chạy
-    ngay; bài đo chỉ khi mọi ánh xạ nó dùng `verified` + D02 đạt + người vận hành xác nhận.
-  - Trang **Test Modbus**: lấy quyền/về an toàn/trả HMI, 12 rơ-le nguồn, lưới matrix từng bo, MUX, DAC, DOUT, đọc ADC,
-    thanh ghi thô (tự đọc định kỳ), nhật ký khung xuất file; cùng luật an toàn với bộ chạy bài.
-  - Mô phỏng chạy trên **cổng COM ảo**: cùng `SerialConnection`/`Device` như COM thật, khung
-    Modbus RTU + CRC thật, slave giả lập theo FreeModbus, mô phỏng vòng lặp CPU (`loop_ms` giả định 50 ms).
-    Khi ghép mạch thật chỉ khác client Modbus.
-  - Tạm dừng/Tiếp tục thật trong backend (cả adapter stm32 và mock):
-    - Tạm dừng = về an toàn, lần chạy ghi PAUSED (không tính kết quả); tiếp tục = chạy lại bài từ đầu.
-    - Phiên đang tạm dừng mà tắt app sẽ được ghi là gián đoạn.
-  - Dashboard giữ giá trị cuối: số đo kèm PASS/FAIL, yêu cầu kèm ACK, cùng bài/bước · giờ; xóa khi đo lại/Phiên mới.
-  - Ánh xạ phần cứng (2026-11-19): RLPW 12 rơ-le, 4 bo RLMatrix (ID 6 có sẵn; ID 7–9 cần sửa FW), mọi lệnh mức qua matrix
-    (không cần driver DOUT), RLMUX số kênh (chặn ≥ 32); ngắt trước đóng sau, liên động AC 36/22 V, nhập tay tần số, kiểm trị
-    tuyệt đối, dừng lượt khi P01/P02 FAIL; tự kiểm tra D01 truyền thông, D02 chu kỳ vòng lặp CPU.
-- **Kết quả mô phỏng tự động A45:** 24/24 PASS (bỏ trống tần số → "có giá trị mặc định chưa đo"). Tự kiểm tra: D01, D02 PASS,
-  D03 BLOCKED (chưa định nghĩa).
-- **Chưa có:** ánh xạ `hardware.stm32_io` toàn bộ là `assumed` (nên trên mạch thật mới chạy được tự kiểm tra);
-  phần cứng chưa đi dây; firmware chưa sửa cho bo matrix 2–4; chưa chạy tự kiểm tra/bài đo nào trên mạch thật
-  (`production_ready=false`).
-- Adapter `mock` + giao thức A45 v1 cũ chỉ còn cho cấu hình thứ hai trong test và
-  chẩn đoán cũ (phụ lục A `docs/02_GIAO_THUC_MODBUS.md`).
+  - Login → MainWindow (Widgets + QML), 3 chế độ chạy, lưu phiên nguyên tử; profile JSON + validator tập trung.
+  - Kết nối: **Mô phỏng** (COM ảo) và **Modbus RTU** (mở cổng tự đọc FC03 → "Sẵn sàng · COM THẬT"). Không còn UART
+    (chỉ còn trong `SerialConnection` cho chẩn đoán A45 v1 của adapter `mock`). Chẩn đoán: Đọc thử, Hai mảng STM32.
+  - Bản đồ thanh ghi **CPUv1.1 gom nhóm** khớp firmware đã sửa (DO 40 / DI 54, mảng 64); giải mã theo tên thanh ghi.
+  - Bộ chạy bài 1101K (adapter `stm32`) trên COM ảo và COM thật: tự kiểm tra **chỉ D01**; bài đo khi ánh xạ `verified`
+    (A45: toàn bộ, theo quyết định người dùng) + người vận hành xác nhận. Không còn D02/D03, không còn trang Test Modbus.
+  - RLPW 9 rơ-le: AC 36 V và AC 22 V mỗi nguồn 3 rơ-le (output `bits`, liên động, ngắt trước đóng sau), +27/+15/−15 V;
+    ±12/±5 V luôn cấp.
+  - **Nguồn giữ qua các bài**: P01/P02 (`power: establish`) bật và giữ; P03–P24 (`power: require`) BLOCKED nếu chưa có nguồn;
+    ngắt nguồn khi hết lượt tự động, Dừng, P01/P02 FAIL, nút **Ngắt nguồn**, ngắt kết nối, đóng ứng dụng; tạm dừng/bằng tay
+    giữ nguồn. Màn hình chính hiện trạng thái nguồn theo ACK.
+  - Đo: RLMUX 1 MUX1 → ADC3 (9 chân ±9 V), MUX2 → ADC4 (4 chân nhỏ); RLMUX 2 chọn pha A/B/C cho một module áp AC; dòng AC/DC
+    và áp AC là input `module` (chờ bộ đếm cập nhật, kiểm bit hợp lệ). Tần số nhập tay.
+  - Kiểm khối trạng thái CPU khi đọc: BootId đổi (CPU reset), ModeEcho ≠ 1 → ERROR, không tự ghi lại.
+    PC không xét `BoardErr` (bo con do CPU quản lý; chạy được khi chỉ cắm CPU).
+- **Kết quả mô phỏng tự động A45:** 24/24 PASS (bỏ trống tần số → "có giá trị mặc định chưa đo"), nguồn tắt khi hết lượt.
+  Tự kiểm tra: D01 PASS.
+- **Chưa có / giới hạn:**
+  - Firmware CPU mới đã nạp, PC giao tiếp được (người dùng kiểm 2026-12-06); chưa chạy bài trên mạch thật; bo con chưa
+    đổi ID.
+  - Firmware CPU **chưa đọc module đo**: `MODULE_PLACEHOLDER = 1` (`System_Register.h`) cho `Meas_I_AC`/`Meas_I_DC`/
+    `Meas_U_AC` = **giá trị chuẩn theo nguồn đang đóng** (36 V → 3 A; 22 V → 1,7 A và 22 V/pha; +27 V → 1,37 A), bit hợp
+    lệnh bật, bộ đếm tăng mỗi vòng → P01, P02 PASS trên mạch thật **không phải số đo thật**. Viết code đọc module trong
+    `Module_update()` (main.c) rồi đặt `MODULE_PLACEHOLDER 0`.
+  - Lịch sử, xuất biên bản, Tổng quan, đăng nhập thật: chưa có.
 
 ## Đang làm
-- 2026-11-19: báo cáo rà soát trước khi chạy thật `docs/bao_cao/2026-11-19_RA_SOAT_TRUOC_CHAY_THAT.md` (tạm, chờ người dùng trả lời mục 9;
-  chưa sửa mã). Phát hiện chính:
-  - 4 RLMatrix cùng ID 6, 4 RLMUX cùng ID 2 (cố định trong firmware) → chỉ cắm 1 bo mỗi loại; firmware giữ nguyên chạy
-    được 15/24 bài;
-  - `break_ms` 150 < chu kỳ CPU ≈ 370 ms → ngắt-trước-đóng-sau không được đảm bảo trên mạch thật;
-  - "Trả về HMI" để nguồn đóng.
+- Không có.
 
 ## Cần kiểm khi lên phần cứng thật
-Ánh xạ trong `configs/a45/hardware.json` → `stm32_io` là **bảng phân bổ để đi dây** (cập nhật 2026-11-19 cho CPUv1.1 + 4 bo
-matrix; bảng ở `docs/04_FIRMWARE_VA_PHAN_CUNG.md` mục 10). Mọi mục `assumed`. Kiểm từng điểm bằng trang **Test Modbus** + đồng hồ,
-đạt thì đổi `verified` (bài đo trên mạch thật chỉ chạy khi mọi mục nó dùng đã `verified`).
-
-Ngay khi nối mạch
-1. Chạy **Tự kiểm tra** trên COM thật: D01 phải PASS; D02 cho chu kỳ vòng lặp CPU. CPUv1.1 mỗi vòng vẫn gửi 1 khung tới
-   HMI ID 4 và 2 khung tới bo switch ID 1 (đều không lắp), mỗi khung chờ hết `t_timeout` 100 ms → ước tính **≈ 360–380
-   ms/vòng** (bảng ở 04_FIRMWARE_VA_PHAN_CUNG mục 2; ước tính cũ 250–350 ms là thiếu) > ngưỡng 75 ms → D02 FAIL, bài đo bị chặn
-   cho tới khi sửa firmware (`04_FIRMWARE_VA_PHAN_CUNG` mục 9 bước 3, còn ≈ 60–70 ms) hoặc nâng `di_update_ms`/`break_ms`/ngưỡng D02 theo số đo.
-
-Bo matrix
-2. Rơ-le RL(k+1) nối đầu vào nào với đầu ra nào (firmware chỉ biết bit k → RL k+1; giả định k = (ra−1)×8 + (vào−1)).
-   Kiểm: Test Modbus → bấm từng ô, đo thông mạch; sai thì sửa `matrix_boards`.
-3. Bo ID 7–9 **cần sửa firmware**: CPU gửi `Matrix2_0…Matrix4_1` (index 31–36) tới ID 7/8/9; build RLMatrix với
-   `SLAVE_ADDRESS` 7/8/9 (hiện cố định 0x06 → 4 bo cùng ID sẽ xung đột). Chưa sửa thì 32/54/43/44XP1 và mọi lệnh mức
-   (4/12/13/15/23XP1) không điều khiển được trên mạch thật (P10–P12, P14, P16, P20–P24).
-
-Bo MUX
-4. Đã xác nhận từ firmware: byte thấp = kênh MUX1, byte cao = MUX2, kênh 31 = hở hết, **không kiểm < 32** (phần mềm chặn).
-   Còn phải kiểm: hai đầu ra MUX vào ADC nào (giả định MUX1 → ADC3); thêm bo MUX 2–4 thì cần ID riêng như bo matrix.
-
-Đo lường
-5. Kênh ADC và hệ số mạch đo dòng/áp AC/DC (giả định 1 V/A, 0,1 V/V, qua MUX1 kênh 13–17). Áp AC phải ra DC tỉ lệ RMS.
-6. `ADC3` ±12 V, bước 0,01 V cho chân nhỏ 34/37/48XP1 (0,1–0,45 V, dung sai ±0,05 V): sát; người dùng chấp nhận một lần đọc.
-
-Kích thích
-7. DAC: giả định tầng có trừ 1,62 V, `V_XP1 = −DAC_val × 1,55 mV`. Đo bảng 5 điểm (`DAC_val` −1000…1000) rồi sửa
-   `stm32_io.dac`; offset vài mV là lớn so với 0,02 V của P04.
-8. 43/44XP1 đang dùng chung một nguồn xung (đầu vào 4 của bo ID 7); chưa rõ cùng pha, ngược pha hay hai nguồn.
-
-Nguồn
-9. `Power` bit 1/2/4/6 (AC 22 V, +27, −15, −12 V) bị nút HMI bật/tắt khi `Mode ≠ 1`; bit 7–9 để trống vì bị ép bật.
-
-Firmware (người dùng cho phép sửa, chưa sửa; đề xuất cụ thể ở 04_FIRMWARE_VA_PHAN_CUNG mục 9)
-10. - Slave ID riêng cho từng bo con; CPU gửi bo matrix 2–4; bỏ gửi tới bo switch/HMI không lắp.
-    - FW-03: reset/`Mode ≠ 1` → HMI tự bật VDD1–3; PC không phát hiện được MCU reset.
-    - FW-04: `Error_M` (lỗi bo con) không báo lên PC; ACK không chứng minh rơ-le đã đóng.
-    - FW-05: `REG_HOLDING_NREGS = 128` > mảng (50 word ở CPUv1.1) → ghi ngoài vùng đè RAM. PC tự chặn.
-    - FW-06: `Plan = 2`; `Plan = 0` cấu hình lại GPIO mỗi vòng. FW-07: không có watchdog khi mất PC.
-    - RLMUX không kiểm kênh < 32; `main.c` ghi bit 31 vào biến 16 bit.
-
-Bài kiểm tra (giá trị tạm do người dùng chỉ định 2026-11-18, ghi ở `basis` của từng check)
-11. NG-03 áp 22 ± 2 V; P12/P17 dung sai thiếu = ±0,2 V; P20 kiểm trị tuyệt đối; P22–P24 dấu tạm (50XP1 dương, 49XP1 âm);
-    NG-07 đo dòng khởi động tại 1 s; mỗi bước chờ 250 ms.
-12. Giữ đúng tài liệu nhưng còn nghi vấn: P16 đo 26XP1 (P14 dùng 25XP1), P18 −0,3 V, P23 "không có CX3" nhưng vẫn cấp 5 V.
+1. Firmware CPU mới đã nạp và giao tiếp được (2026-12-06). Còn đổi `SLAVE_ADDRESS` bo con: RLMatrix 6/7/8/9,
+   RLMUX 10/11 (12/13 nếu bật `USE_MUX3/4`), RLPW 3. Bo nào chưa lắp: tắt cờ `USE_*` trong `System_Register.h` (nếu không,
+   vòng lặp chậm thêm 100 ms/bo; `BoardErr` báo bo vắng nhưng PC không xét).
+2. Mở COM (Modbus RTU) → "Sẵn sàng · COM THẬT" → Chi tiết → Hai mảng STM32: đọc DI, kiểm `LoopCnt` tăng, `ModeEcho`, `BoardErr = 0`
+   (xem bằng mắt khi kiểm bo con) sau khi chạy D01.
+3. Đo chu kỳ vòng lặp (LoopCnt trong vài giây) rồi chỉnh `stm32_io.di_update_ms` (≥ 2 chu kỳ) và `break_ms` (> 1 chu kỳ +
+   thời gian nhả rơ-le); hiện cả hai = 300 ms.
+4. Kiểm bằng đồng hồ: RLPW (bit 0–2 = AC 36 V A/B/C, 3–5 = AC 22 V A/B/C, 6 = +27 V, 10 = +15 V, 11 = −15 V), điểm giao
+   matrix (giả định bit = (ra−1)×8 + (vào−1)), kênh RLMUX 1/2, DAC (hệ số −1,55 mV/mã), hệ số ADC3/ADC4.
+5. Firmware CPU: viết đọc 3 module đo (slave ID < 16, đề xuất 5, 14, 15) trong `Module_update()` (đã có khung, biến
+   `Meas_*`, gợi ý trong nhánh `#else`), đặt `MODULE_PLACEHOLDER 0`; chỉnh `settle_ms` của module áp AC theo thời gian cập
+   nhật thật. Trước đó kết quả PASS của P01/P02 là giá trị gán sẵn.
+6. Các giá trị tạm của bài đo (dung sai/dấu P12, P17, P20–P24, NG-03 22 ± 2 V, đo dòng khởi động tại 1 s, 250 ms/bước) vẫn
+   như cũ; nghi vấn P16 (26XP1), P18 (−0,3 V), P23 (CX3).
 
 ## Tiếp theo
-- Người dùng: mở COM thật → "Sẵn sàng · COM THẬT" → chạy Tự kiểm tra (D01/D02), gửi lại chu kỳ D02 đo được.
-- Sửa firmware theo `docs/04_FIRMWARE_VA_PHAN_CUNG.md` mục 9 (slave ID bo con, bo matrix 2–4, bỏ gửi bo vắng); chạy lại D02.
-- Đi dây theo `docs/04_FIRMWARE_VA_PHAN_CUNG.md` mục 10; kiểm từng rơ-le/điểm giao/kênh bằng Test Modbus; đo bảng DAC; đổi `verified` từng mục.
-- Xác nhận dấu P22–P24 và các dung sai tạm. Bổ sung bài tự kiểm tra (D03 ADC…) khi người dùng yêu cầu.
+- Người dùng: build/nạp firmware CPU mới, đổi ID bo con, chạy D01 và các bước ở mục trên; gửi giao thức module đo để thêm
+  phần đọc module vào firmware CPU.
+- Hoàn thiện tiếp `Yeu cau gia thu.md` (các mục ❓), sau đó sửa phần mềm theo phần mới.
 
 ## Vấn đề còn mở
-- File chưa xóa, chờ người dùng xem xét:
-  - `tests/preview_protocol.py`: preview giao thức A45 v1 cũ, vẫn chạy được.
-  - `Giao diện kiểm tra tự động neon xanh.png`: bản thiết kế giao diện tham chiếu.
-  - `cmd`, `git_daily.ps1`, `git_daily.sh`: tiện ích Git cá nhân, chưa rõ còn dùng không.
-  - `captures/*.png`: ảnh đối chiếu preview.
-- `docs/TECHNICAL_REVIEW.md` không còn trên đĩa từ trước; không tự khôi phục.
-- Firmware (CPU v1.0/v1.1, RLMatrix, RLMUX, RLPW) ở `D:\project\2026_DT_Chinh\ref\ref_AHung\A34_Phao37\Program\`
-  (thư mục cũ `D:\project\2026_DT_Chinh\Program\` đã chuyển). Sơ đồ mạch các bo con chưa có (cần cho bảng RL → điểm giao).
-- Hộp thoại "Hai mảng STM32" vẫn mở từ Chi tiết kết nối; trang Test Modbus có cùng bảng (tab Thanh ghi CPU).
-- `tests/preview_main.py`: thêm `--state manual` (chụp hộp thoại nhập tay); các trạng thái khác tự bỏ trống nhập tay.
-- Orchestrator: ngân sách mềm trong `.agent-orchestrator/config.json` (Codex 160k, Antigravity 120k/ngày, trần 30k/60k mỗi
-  việc) nhỏ so với mức dùng thật (Codex 40–150k token cho một việc nhỏ). Người dùng quyết định có nâng không.
-- Worktree tạm `../GUI-wt-fwreview` (detached, chỉ có file task) có thể xóa bằng `git worktree remove`.
-- `tests/preview_main.py --scenario` vẫn liệt kê `stale`/`protection`; với adapter stm32 backend sẽ từ chối.
-- Khi đang tạm dừng, màn hình chẩn đoán hai mảng vẫn bị khóa (backend coi là đang bận).
-- Nút "Tạm dừng" của đồ thị demo trùng tên với nút Tạm dừng quy trình; cân nhắc đổi tên.
-- Ví dụ CRC trong `docs/nguon/PHAN_TICH_GIAO_THUC_VA_LUONG_CODE.md` sai (giữ nguyên file nguồn).
-  - Khung đúng ghi ở `docs/02_GIAO_THUC_MODBUS.md` mục 6.
-  - Thêm: FC03 bo HMI `04 03 00 00 00 05` có CRC đúng là `85 9C`, không phải `84 5C`.
-- Hai backend cùng một thư mục lưu có thể xung đột ghi (Windows "Access is denied") khi
-  phiên còn đang lưu; thực tế chỉ chạy một ứng dụng, test đã tách cho đúng cách dùng.
+- File chưa xóa, chờ người dùng xem xét: `tests/preview_protocol.py`, `Giao diện kiểm tra tự động neon xanh.png`, `cmd`,
+  `git_daily.ps1`, `git_daily.sh`, `captures/*.png`, `docs/bao_cao/2026-11-19_RA_SOAT_TRUOC_CHAY_THAT.md` (đã lỗi thời
+  một phần sau đợt 2026-11-25).
+- `src/ui/widgets/modbus_test.py` đã xóa nhưng chưa commit (hiện ` D` trong `git status`).
+- `tests/test_serial_connection.py` `test_watchdog_closes_stalled_transaction_and_gui_keeps_processing` phụ thuộc thời gian:
+  có lúc FAIL khi chạy toàn bộ bộ test trên máy bận, chạy riêng đạt. Tương tự `tests/test_preview_widgets.py`
+  `test_real_login_auth_and_atomic_qss_reload_preserve_input` đôi khi lỗi "Access is denied" khi đổi tên file QSS tạm
+  (khóa file Windows), chạy riêng đạt.
+- Nút "Tạm dừng" của đồ thị demo trùng tên với nút Tạm dừng quy trình.
+- Orchestrator: ngân sách mềm trong `.agent-orchestrator/config.json` nhỏ so với mức dùng thật; người dùng quyết định.
 
 ## Kiểm chứng gần nhất
-- 2026-11-19 tối, rà nguyên tắc "PC chỉ nói chuyện với CPU": `python -B -m unittest discover -s tests` đạt **163/163**
-  (thêm: gửi tới ID bo con 1/2/3/4/6/7 bị từ chối, không khung nào rời PC; mọi khung lấy quyền điều khiển đi tới slave
-  11; ô CPU slave chỉ đọc). Chưa chạy trên mạch thật.
-- 2026-11-19 tối, trải nghiệm Test Modbus: `python -B -m unittest discover -s tests` đạt **161/161** (thêm 2 test trong
-  `tests/test_real_bench.py`: đọc nền không khóa nút/không đổi dòng trạng thái và lệnh bấm trong lúc đọc được gửi sau;
-  nhãn đường đi qua CPU). Preview `--state modbus` đã xem. Chưa chạy trên mạch thật.
-- 2026-11-19, CPUv1.1 + chạy thật + Test Modbus: `python -B -m unittest discover -s tests` đạt **159/159** (trước khi sửa
-  148/148). Test mới (`tests/test_real_bench.py`, cổng "thật" là COM ảo nối simulator CPUv1.1 slave 11, vòng lặp 50 ms):
-  - mở Modbus RTU → FC03 xác minh, không ghi gì → "Sẵn sàng · COM THẬT"; sai slave → "Không có phản hồi STM32 (slave 11)";
-  - tự kiểm tra trên "mạch thật" cần xác nhận, D01/D02 PASS, phiên `simulation: false`, `time_scale` 1.0;
-  - bài đo bị chặn khi chưa `verified`/chưa D02, không ghi gì; P02 với ánh xạ `verified` chạy được, chờ không chia ×60;
-  - công cụ: lấy quyền, ngắt trước đóng sau (≥ `break_ms`), liên động, chặn MUX ≥ 32 (cả ghi thô), ghi thô làm trạng thái
-    "chưa biết", trang Test Modbus bấm ô matrix/rơ-le/MUX/Về an toàn.
-  - `tests/test_stm32_modbus.py`: bản đồ CPUv1.1 khớp `System_Register.h` (Matrix 18–19, CDT 20, DataR1..4 20–42).
-
-  Preview: trang Test Modbus (`--state modbus`), hộp thoại hai mảng (DO 31 / DI 43, slave 11), chạy tự động ×10 24/24 PASS.
-  Chưa chạy trên mạch thật.
-- 2026-11-18, áp dụng phiếu xác nhận: `python -B -m unittest discover -s tests` đạt **147/147** (trước khi sửa 138/138);
-  `tests.test_stm32_bench` chạy lại thêm 2 lần đều đạt (test có phụ thuộc thời gian thực). Test mới:
-  - kiểu `pin`/bo matrix: chọn một nguồn, nhả khi `null`, DAC, không có nguồn → lỗi, một DAC, liên động AC 36/22 V;
-  - không output nào dùng bit HMI ép bật; ngắt trước đóng sau (P01 đổi 36 → 22 V cách ≥ `break_ms`, không lúc nào cả hai);
-  - validator: bit HMI, chân ở hai bo, thanh ghi mở rộng sai, MUX an toàn sai, kênh idle, bước đo không check, `absolute`;
-  - simulator: chập hai nguồn → không khớp case, lượng tử DAC, thanh ghi mở rộng, nhiễu ADC2 theo vòng lặp;
-  - runner: P02, 24/24 PASS tự động, bo unsupported → BLOCKED không ghi gì, P01 FAIL dừng cả lượt, nhập tay (có nhập,
-    bỏ trống → mặc định, tạm dừng khi đang chờ), D01/D02 đo chu kỳ ≈ `loop_ms`.
-
-  Preview: hộp thoại nhập tay (`--state manual`), chạy tự động ×10 → 24/24 PASS, preview hai mảng. Chưa thử trên mạch thật.
-- 2026-11-18, cổng COM ảo: `python -B -m unittest discover -s tests` đạt **138/138** (thêm 14 test trong
-  `tests/test_virtual_port.py`):
-  - CRC theo vector chuẩn;
-  - slave FreeModbus: im lặng khi sai CRC/slave, exception 01/02/03;
-  - độ trễ vòng lặp CPU;
-  - SerialConnection qua COM ảo: đọc/ghi, exception, timeout đóng cổng, rút cáp;
-  - bộ chạy bài P02 qua COM ảo; thời gian chờ quá ngắn → FAIL.
-
-  Preview hai mảng hiện khung TX/RX; preview chạy tự động: 13 PASS / 11 BLOCKED như trước.
-  Chưa thử trên mạch thật.
-- 2026-11-18, tạm dừng + giữ giá trị: `python -B -m unittest discover -s tests` đạt
-  **124/124**. Test mới gồm:
-  - tạm dừng về safe_state, không ghi gì khi đang tạm dừng, tiếp tục chạy lại từ prepare, verdict PASS;
-  - dừng hoặc ngắt khi đang tạm dừng → ABORTED, không ghi thêm;
-  - giá trị đã lưu (PASS, ACK) trên model, xóa khi Phiên mới;
-  - tạm dừng/tiếp tục với adapter mock.
-
-  Đã xem ảnh preview ba trạng thái finished/paused/running. Chưa thử trên mạch thật.
-- 2026-11-18, chuẩn hóa tài liệu: chỉ sửa/di chuyển file md và một chuỗi `basis` trong
-  `configs/a45/1101k.json`. Đã chạy lại toàn bộ test (kết quả ở mục Lịch sử).
-- 2026-11-17, bộ chạy bài STM32: `python -B -m unittest discover -s tests` đạt
-  **120/120**; preview màn hình chính đã xem. Chưa thử trên mạch thật.
+- 2026-12-06, **mạch thật, chỉ cắm CPU** (COM9 FTDI, chỉ đọc FC03 DI 1–53, không ghi): 5/5 khung trả lời ~24 ms, CRC đúng;
+  `ModeEcho` 1, `BootId` 48894 không đổi, `BoardErr` 127 (= 7 bo con vắng: RLPW, RLMatrix 1–4, RLMUX 1–2, đúng vì chưa
+  cắm), `LoopCnt` tăng ~1 lần/0,7 s (7 bo × timeout 100 ms), `MeasValid` 7 + bộ đếm tăng, `I_AC`/`I_DC`/`U_AC` 0 (Power = 0),
+  `DIN` 1023. Chưa chạy bài. Sau đó PC bỏ kiểm `BoardErr` (xem lịch sử) nên bài chạy được khi chỉ cắm CPU.
+- 2026-12-06, gỡ CPUv1.0: `python -B -m unittest discover -s tests` **157/157 đạt** (sau khi bỏ kiểm `BoardErr`: **158/158**). Người dùng nạp firmware CPUv1.1 khôi
+  phục và PC giao tiếp được (chưa chạy bài trên mạch thật).
+- 2026-11-25, phần mềm PC theo `Yeu cau gia thu.md`: `python -B -m unittest discover -s tests` chạy **156** test: 155 đạt,
+  1 FAIL phụ thuộc thời gian (`test_watchdog…`, chạy riêng `tests.test_serial_connection` 3 lần đều đạt). Test mới/viết lại:
+  `tests/test_stm32_bench.py` (bản đồ mới, rơ-le 3 pha, nhiều MUX, module đo, nguồn giữ bằng tay/tự động/tạm dừng/dừng/ngắt
+  kết nối/đóng app, BootId/ModeEcho/BoardErr, module không cập nhật/không hợp lệ), `tests/test_real_bench.py` (COM thật qua
+  COM ảo: xác minh, D01, không cổng D02, nguồn giữ rồi Ngắt nguồn, chặn MUX ≥ 32 trên mọi RLMUX, từ chối UART).
+  Preview `--state running`/`finished` đã xem (không còn Test Modbus, có dòng nguồn + nút Ngắt nguồn). Chưa chạy trên mạch thật.
+- Firmware CPU 2026-11-25: biên dịch `main.c`, `stm32f4xx_it.c` bằng ARMCC ra thư mục tạm, 0 lỗi; 26 phép kiểm index đạt.
+  Chưa build trong Keil, chưa nạp.
 
 ## Lịch sử ngắn
+- 2026-12-06: **sửa lỗi quá hạn khi tăng thời gian chờ** (người dùng đặt `di_update_ms`/`break_ms` = 1500 ms vì chỉ cắm CPU,
+  vòng lặp ~0,7 s; lượt thứ hai báo "Không có mẫu mới hợp lệ sau thời gian ổn định"). Nguyên nhân: hạn chờ của máy trạng
+  thái cố định 2,5 s + 0,5 s/thao tác, không tính `di_update_ms`, `break_ms`, `settle_ms`, thời gian chờ module. Sửa:
+  `Device._plan_seconds()` tính thời gian dự kiến của chuỗi (mô phỏng trước các pha ngắt/đóng theo ảnh DO hiện tại),
+  `bench_*` trả về số giây này, `Backend` đặt hạn = 2,5 s + số đó. Test mới `test_watchdog_budget_covers_slow_real_bench_timings`.
+  Kiểm: 159 test, 158 đạt; 1 test chạy 24 bài quá giới hạn 60 s của test vì `hardware.json` hiện 1500 ms (chạy
+  `tests.test_stm32_bench` với 300 ms: 31/31 đạt). Chưa chạy lại trên CPU thật.
+- 2026-12-06: **PC chỉ làm việc với CPU** (quyết định người dùng): bỏ kiểm `BoardErr` trong `Device._check_status`
+  (trước đây bo con vắng → ERROR), bỏ `BOARD_ERROR_BITS`; `BoardErr` chỉ hiển thị ở Hai mảng STM32. Vẫn kiểm `BootId`,
+  `ModeEcho`, `MeasValid`/bộ đếm module (dữ liệu của CPU). Test mới `test_sub_board_errors_do_not_concern_the_pc`
+  (`BoardErr` = 127 → P02 vẫn PASS). Firmware không đổi. Tài liệu: README, CLAUDE, docs/01–05, `Yeu cau gia thu.md` KN-10
+  và mục 11.3, ghi chú `hardware.json`.
+- 2026-12-06: **gỡ bản đồ CPUv1.0** khỏi phần mềm PC (người dùng đã nạp CPUv1.1 và bỏ firmware CPUv1.0). Backup trước khi
+  sửa: `.backup/GUI_2026-12-06_09-13-38_UTC+07_before-remove-cpuv10.zip` (1027 file, CRC OK).
+  - Mã: `src/common/stm32.py` chỉ còn `CPU_V11` (bỏ `CPU_V10`, enum `WriteRegister`/`ReadRegister`, `WRITE_COUNT`/
+    `READ_COUNT`/`BENCH_WRITABLE`; `DEFAULT_SLAVE` = 11); `protocol.py`, `device.py`, `simulator.py` lấy kích thước từ
+    bản đồ; `profiles.py` báo lỗi khi profile ghi `cpu_map: CPUv1.0` hoặc `extra_write_registers`.
+  - Test: `test_stm32_modbus`, `test_virtual_port`, `test_stm32_bench` theo slave 11, DO 40 / DI 54; thêm test chỉ hỗ trợ
+    CPUv1.1 và hai đột biến profile bị từ chối.
+  - `Yeu cau gia thu.md` (theo yêu cầu người dùng): mục 11.3 ID module 20/21/22 → 5/14/15 ❓ (khớp mục 9 và `MOD_*_add`
+    trong firmware), ghi chú `BoardErr` bit 9–11 và dòng "Chưa làm trong firmware" theo placeholder hiện có.
+  - Tài liệu: viết lại `docs/02` (bảng DO/DI đầy đủ, khung mẫu CRC slave 11), `docs/04` (firmware CPUv1.1, vòng lặp,
+    HMI ép bit Power 7–9/MUX khi Mode ≠ 1, trạng thái firmware, ID bo con cần đặt); sửa `docs/01`, `03`, `06`, `07`,
+    `docs/README.md`, AGENTS, CLAUDE. Không xóa thư mục `PM_STM32\CPUv1.0` (người dùng tự xóa).
+- 2026-12-06: **khôi phục firmware CPU** `PM_STM32\CPUv1.1 For DK_QDT`. Thư mục này bị mất (ngày 2026-12-01 `PM_STM32` chỉ còn
+  `CPUv1.0` gốc 2023 + 3 bo con), không tìm thấy bản nào khác trên máy. Giải nén
+  `.backup/PM_STM32_CPUv1.1_2026-11-25_12-19-17_UTC+07_before-module-placeholder.zip` (bản đồ gom nhóm đã có), rồi **làm lại
+  phần sửa chiều 2026-11-25 theo nhật ký** (mã gốc của phần này không còn, đây là bản viết lại, có thể khác chi tiết):
+  `System_Register.h` thêm `MOD_I_AC_add` 5 / `MOD_I_DC_add` 14 / `MOD_U_AC_add` 15 (đề xuất) và `MODULE_PLACEHOLDER 1`;
+  `main.c` thêm `Meas_I_AC`/`Meas_I_DC`/`Meas_U_AC`/`Meas_ok`, `Module_update()` (placeholder: bit `Power` 0–2 → 3000 mA,
+  U_AC 36,00 V; 3–5 → 1700 mA, 22,00 V; 6 → I_DC 1370 mA; nhánh `#else` có gợi ý đọc module), cập nhật `MeasValid`/`Cnt_*`,
+  `BoardErr` bit 9–11 khi module không đọc được, `Delay(2)` trước mỗi khung tới RLMatrix 2–4 và RLMUX 2–4. `CPUv1.0` không
+  đụng tới. Kiểm: ARMCC 5.06 (`--c99`, như cấu hình Keil) biên dịch `main.c`, `stm32f4xx_it.c` ra thư mục tạm: 0 lỗi (4
+  cảnh báo cũ). Chưa build trong Keil, chưa nạp. Sao lưu bản đã khôi phục:
+  `.backup/PM_STM32_CPUv1.1_2026-12-06_08-55-20_UTC+07_restored-module-placeholder.zip` (1474 file, CRC OK). Phần mềm PC không đổi
+  (156/156 test đạt).
+- 2026-11-25 (chiều): firmware CPU thêm `Module_update()` + biến `Meas_I_AC`, `Meas_I_DC`, `Meas_U_AC`, `Meas_ok`; cờ
+  `MODULE_PLACEHOLDER` (=1: giá trị chuẩn theo bit `Power` 0–2 / 3–5 / 6, chỉ để chạy qua P01, P02). Thêm `Delay(2)` giữa
+  các khung liên tiếp tới RLMatrix 2–4, RLMUX 2–4 (khoảng lặng RTU, tránh bo khác ghép nhầm khung). Backup trước khi
+  sửa: `.backup/PM_STM32_CPUv1.1_2026-11-25_12-19-17_UTC+07_before-module-placeholder.zip`. Kiểm: ARMCC 0 lỗi; index
+  đạt; chạy bộ chạy bài tự động với số đo module tính bằng bản chép công thức firmware, vòng lặp CPU 70 ms: 24/24 PASS,
+  nguồn về 0 cuối lượt. Phần mềm PC không đổi.
+- 2026-11-25: **hoàn thiện phần mềm PC theo `Yeu cau gia thu.md`** (backup `.backup/GUI_2026-11-25_10-31-51_UTC+07_before-pc-software-v2.zip`, 985 file, CRC OK).
+  - Mã: `src/common/stm32.py` (CPU_V11 gom nhóm), `src/protocol.py` (decode theo tên, `mux_registers`, `bits`, input `module`, `hold_registers`, `signal_safe_image`), `src/common/profiles.py` (validator khóa mới, `power` của bài, bỏ `loop_probe`), `src/simulator.py` (theo tên, module/bộ đếm/khối trạng thái), `src/device.py` (keep_hold/full, đo module, `_check_status`), `src/backend.py` (gỡ Test Modbus/UART/D02, nguồn giữ, `power_off`, `request_disconnect`, shutdown có ngắt nguồn), UI (`main_window.py`: gỡ Test Modbus, dòng nguồn + nút Ngắt nguồn; `connection_bar.py`: bỏ UART; `stm32_registers.py`: giải mã theo tên); xóa `src/ui/widgets/modbus_test.py`.
+  - Cấu hình A45: RLPW 9 rơ-le, bỏ ±12/±5 V, chỉ D01, MUX1→ADC3/MUX2→ADC4, RLMUX 2 chọn pha, input `module`, mọi ánh xạ `verified`, `di_update_ms`/`break_ms` 300 ms.
+  - Tài liệu: README, AGENTS, CLAUDE, docs/05, 06; ghi chú cập nhật đầu docs/01–04; trạng thái trong `Yeu cau gia thu.md`.
+- 2026-11-25: soạn `Yeu cau gia thu.md` (bản yêu cầu để sửa phần mềm cho thống nhất, người dùng đang hoàn thiện) và
+  **sửa firmware CPU** `D:\01_Projects\2026_DT_Chinh\PM_STM32\CPUv1.1 For DK_QDT` theo bản đồ thanh ghi gom nhóm (mục 11 của
+  file yêu cầu). Phần mềm PC **chưa sửa** → bản đồ `CPU_MAPS` hiện tại (CPUv1.1 cũ) **không khớp** firmware mới, không chạy
+  phần mềm PC trên mạch thật với firmware mới cho tới khi sửa bản đồ (mục 14 việc 5).
+  - Backup trước khi sửa: `.backup/PM_STM32_CPUv1.1_2026-11-25_10-21-27_UTC+07_before-register-map-v2.zip` (1474 file, CRC OK).
+  - Sửa 4 file: `Inc/System_Register.h` (struct DO 40 word / DI 54 word, `DO_IDX`, địa chỉ RLMUX 10–13, RLMatrix 7–9, cờ
+    `USE_*`, bit `BoardErr`), `Inc/main.h` (mảng 64), `Src/main.c` (`DREG_HOLDING_NREGS` 64, bỏ gửi HMI/bo switch, gửi
+    Matrix2–4/MUX2–4, `BoardErr`/`LoopCnt`/`ModeEcho`/`BootId` RNG, index cứng → `DO_IDX`), `Src/stm32f4xx_it.c` (index cứng →
+    `DO_IDX`). Chưa đọc module đo (chưa có giao thức), chưa watchdog, ADC vẫn ×100.
+  - Kiểm: biên dịch `main.c`, `stm32f4xx_it.c` bằng ARMCC ra thư mục tạm: 0 lỗi (4 cảnh báo cũ); 26 phép kiểm index lúc biên
+    dịch đạt. Chưa build bằng Keil trong project, chưa nạp, chưa chạy trên mạch. Firmware bo con chưa đổi ID.
+  - Ràng buộc phát hiện: slave ID trên USART1 phải < 16 (`MB_MASTER_TOTAL_SLAVE_NUM`).
 - 2026-11-21: tổ chức lại `docs/` (chỉ tài liệu; backup `.backup/GUI_2026-11-21_09-00-34_UTC+07_before-docs-reorg.zip`,
   958 file, kiểm tra OK).
   - Mục lục chung `docs/README.md` (danh sách, thứ tự đọc theo vai trò, quy ước tên/tham chiếu/mục lục). Mỗi file có

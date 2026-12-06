@@ -130,6 +130,10 @@ def _validate_profile(profile):
                          "preparation/cleanup phải là ID trong target.sequences")
             _require(test.get("independence") in ("mock_only", "verified", "unknown"), tid, "Thiếu chính sách phụ thuộc")
             _require(isinstance(test.get("stop_on_fail", False), bool), tid, "stop_on_fail phải là true/false")
+            # Supplies held between tests: 'establish' tests switch them on and
+            # leave them on; 'require' tests run only while they are held.
+            _require(test.get("power") in (None, "establish", "require"), tid, "power phải là establish hoặc require")
+            _require(test.get("power") is None or adapter == "stm32", tid, "power chỉ dùng với adapter stm32")
             _require(isinstance(test.get("steps"), list) and test["steps"], tid, "Bài không có bước")
             step_ids = set()
             for step in test["steps"]:
@@ -196,17 +200,17 @@ def _validate_stm32_io(io, signals, cpu_map):
     from src.common.stm32 import IO_STATUSES
     where = "hardware.stm32_io"
     _require(isinstance(io, dict), where, "Thiếu ánh xạ thanh ghi cho adapter stm32")
-    extra = io.get("extra_write_registers", {})
-    _require(isinstance(extra, dict), where, "extra_write_registers phải là object")
-    last = cpu_map.array_words - 1
-    for name, address in extra.items():
-        # Proposed CPU firmware extension: only room left in the firmware arrays.
-        _require(not cpu_map.has_write(name) and _int(address, cpu_map.write_count, last), where,
-                 f"Thanh ghi mở rộng {name} phải có tên mới và index {cpu_map.write_count}–{last} ({cpu_map.name})")
-    _require(len(set(extra.values())) == len(extra), where, "Index thanh ghi mở rộng bị trùng")
-    writable = set(cpu_map.bench_writable) | set(extra)
+    _require("extra_write_registers" not in io, where,
+             "extra_write_registers đã bỏ (chỉ dành cho CPUv1.0); dùng thanh ghi có sẵn trong bản đồ CPU")
+    writable = set(cpu_map.bench_writable)
     _require(_int(io.get("slave"), 1, 247), where, "slave phải từ 1 đến 247")
-    _require(io.get("mux_register") in writable, where, "mux_register không hợp lệ")
+    mux_registers = io.get("mux_registers") or [io.get("mux_register")]
+    _require(isinstance(mux_registers, list) and mux_registers and len(set(mux_registers)) == len(mux_registers)
+             and all(name in writable for name in mux_registers), where,
+             "mux_registers (hoặc mux_register) phải là các thanh ghi MUX được ghi, không trùng")
+    hold = io.get("hold_registers", [])
+    _require(isinstance(hold, list) and all(name in writable for name in hold), where,
+             "hold_registers phải là danh sách thanh ghi được ghi")
     for key in ("mux_settle_ms", "di_update_ms", "break_ms"):
         _require(_number(io.get(key, 0)) and io.get(key, 0) >= 0, where, f"{key} không hợp lệ")
     layout = io.get("mux_layout", {})
@@ -225,7 +229,8 @@ def _validate_stm32_io(io, signals, cpu_map):
             _require(name in writable, f"{where}.{key}", f"Bộ chạy bài không được ghi {name}")
             _require(_int(value, 0, 0xFFFF), f"{where}.{key}", f"{name} phải là word 0–65535")
     _require(io["session"].get("Mode") == 1, f"{where}.session", "Mode phải bằng 1 (AutoComputer)")
-    _require(io["mux_register"] in io["safe_state"], f"{where}.safe_state", "Thiếu thanh ghi MUX")
+    _require(all(name in io["safe_state"] for name in mux_registers), f"{where}.safe_state", "Thiếu thanh ghi MUX")
+    _require(all(name in io["safe_state"] for name in hold), f"{where}.safe_state", "Thiếu thanh ghi hold_registers")
     forced = io.get("hmi_forced_bits", {})
     _require(isinstance(forced, dict) and all(isinstance(v, list) for v in forced.values()), where,
              "hmi_forced_bits phải là {thanh ghi: [bit]}")
@@ -290,7 +295,11 @@ def _validate_stm32_io(io, signals, cpu_map):
             _require(isinstance(entry.get("reason"), str) and entry["reason"], sid, "Thiếu lý do unsupported")
             continue
         _require(entry.get("kind") == "bit", sid, "Output ngoài bo matrix phải là kind bit")
-        claim(entry.get("register"), entry.get("bit"), sid)
+        bits = entry.get("bits", [entry.get("bit")])
+        _require(isinstance(bits, list) and bits and ("bits" not in entry or "bit" not in entry), sid,
+                 "Dùng bit (một rơ-le) hoặc bits (danh sách rơ-le đóng cùng nhau)")
+        for bit in bits:
+            claim(entry.get("register"), bit, sid)
         _require(_number(entry.get("on_value")), sid, "Thiếu on_value")
         _require("off_value" not in entry or (_number(entry["off_value"]) and entry["off_value"] != entry["on_value"]),
                  sid, "off_value phải là số khác on_value")
@@ -307,21 +316,27 @@ def _validate_stm32_io(io, signals, cpu_map):
         kind = entry.get("kind")
         if kind in ("link", "manual"):
             continue
-        if kind == "loop_probe":
-            _require(_int(entry.get("duration_ms"), 100, 60000) and _int(entry.get("poll_ms"), 1, 1000), sid,
-                     "duration_ms/poll_ms không hợp lệ")
-            continue
-        _require(kind == "adc" and cpu_map.has_read(entry.get("register"))
-                 and entry["register"] != "Null", sid, f"Input phải là adc với register DI hợp lệ ({cpu_map.name})")
+        _require(kind in ("adc", "module") and cpu_map.has_read(entry.get("register"))
+                 and entry["register"] != "Null", sid,
+                 f"Input phải là adc/module với register DI hợp lệ ({cpu_map.name})")
         _require(isinstance(entry.get("signed"), bool), sid, "Thiếu signed")
         _require(_number(entry.get("scale")) and entry["scale"] != 0 and _number(entry.get("offset", 0)), sid,
                  "scale/offset không hợp lệ")
+        if kind == "module":
+            # External meter read by the CPU: validity bit + update counter in DI.
+            _require(cpu_map.has_read(entry.get("counter")), sid, "module cần counter là thanh ghi DI")
+            _require(cpu_map.has_read(entry.get("valid_register", "MeasValid")) and _int(entry.get("valid_bit"), 0, 15),
+                     sid, "module cần valid_bit 0–15 (và valid_register DI)")
+            _require(_number(entry.get("settle_ms", 0)) and entry.get("settle_ms", 0) >= 0, sid, "settle_ms không hợp lệ")
         mux, bank = entry.get("mux"), entry.get("mux_bank", 0)
+        register = entry.get("mux_register", mux_registers[0])
+        _require(register in mux_registers, sid, "mux_register phải là một trong mux_registers")
         _require(mux is None or (_int(mux, 0, channels - 1) and mux != layout.get("idle_channel", 0)), sid,
                  "mux phải là số kênh (khác kênh an toàn) hoặc null")
         _require(_int(bank, 0, banks - 1), sid, "mux_bank ngoài dải")
-        _require((mux, bank, entry["register"]) not in read_slots, sid, "Trùng kênh MUX/ADC")
-        read_slots.add((mux, bank, entry["register"]))
+        slot = (register, mux, bank, entry["register"])
+        _require(mux is None and kind == "module" or slot not in read_slots, sid, "Trùng kênh MUX/ADC")
+        read_slots.add(slot)
 
 
 def _validate_stm32_plan(profile):
@@ -331,8 +346,9 @@ def _validate_stm32_plan(profile):
     io = profile.hardware["stm32_io"]
     sequences = profile.target["sequences"]
     io_map = Stm32IoMap(io, cpu_map_for(profile.hardware))
-    _require(io["safe_state"][io["mux_register"]] == io_map.mux_word(), "hardware.stm32_io.safe_state",
-             f"MUX an toàn phải là {io_map.mux_word()} (mọi bank ở idle_channel)")
+    for name in io_map.mux_registers:
+        _require(io["safe_state"][name] == io_map.mux_word(), "hardware.stm32_io.safe_state",
+                 f"{name} an toàn phải là {io_map.mux_word()} (mọi bank ở idle_channel)")
     for name, sequence in sequences.items():
         for action in sequence["actions"]:
             _require(action["signal"] in io_map.outputs, f"sequences.{name}", f"Chưa ánh xạ {action['signal']}")
@@ -377,7 +393,7 @@ def specification_issues(test):
 
 
 def stm32_unsupported(profile, test):
-    """Reasons the CPUv1.0 map cannot run this test (empty for mock adapter)."""
+    """Reasons the CPU register map cannot run this test (empty for mock adapter)."""
     if profile.hardware.get("adapter") != "stm32":
         return []
     actions, signals = _test_io(profile, test)

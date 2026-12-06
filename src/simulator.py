@@ -1,4 +1,4 @@
-"""Device doubles without Qt: CPUv1.0 STM32 slave (RTU bytes) and the legacy A45 v1 controller."""
+"""Device doubles without Qt: STM32 CPU slave (RTU bytes) and the legacy A45 v1 controller."""
 from collections import OrderedDict
 import math
 import secrets
@@ -10,11 +10,11 @@ from src.common.wire import (Opcode, WireError, REQUEST_MAILBOX, RESPONSE_MAILBO
 from src.protocol import WireCodec, decode_frame, frame_to_registers, registers_to_frame
 from src.protocol import (encode_int16, pack_data_t, register_words,
                           rtu_adu, split_rtu_adu)
-from src.common.stm32 import DEFAULT_SLAVE, DEFAULT_CPU_MAP, ReadRegister, WriteRegister
+from src.common.stm32 import DEFAULT_SLAVE, DEFAULT_CPU_MAP
 
 
 class Stm32Simulator:
-    """CPUv1.0 register-level double, not an electrical simulator.
+    """STM32 CPU register-level double, not an electrical simulator.
 
     Without a bench model, read values are fixed and independent of outputs.
     With ``io_map``/``cases`` (fixtures ``stm32_cases``), the ADC selected by
@@ -23,9 +23,9 @@ class Stm32Simulator:
     wrong reading. Responses are demo data, never derived from test limits.
     No fabricated command-completion flag or valid UART receive length.
 
-    ``loop_ms`` models the CPUv1.0 main loop (ASSUMED period, fixtures
+    ``loop_ms`` models the CPU main loop (ASSUMED period, fixtures
     ``stm32_timing``): a Modbus write only lands in ``mod_buf_to_write``; the
-    loop copies it to ``Modbus_DO`` at its next start, drives SW/MUX/Power over
+    loop copies it to ``Modbus_DO`` at its next start, drives Matrix/MUX/Power over
     USART1, samples the ADC and copies ``Modbus_DI`` to ``mod_buf_to_read`` at
     its end. A DI read therefore reflects the outputs in effect at the start of
     the last *completed* loop: up to two loops after the write ACK.
@@ -34,18 +34,27 @@ class Stm32Simulator:
     def __init__(self, slave=DEFAULT_SLAVE, io_map=None, cases=(), clock=time.monotonic, loop_ms=0, cpu_map=None):
         self.slave = slave
         self.cpu_map = io_map.cpu_map if io_map is not None else (cpu_map or DEFAULT_CPU_MAP)
-        # Registers a profile declares as a proposed firmware extension
-        # (e.g. extra matrix boards) exist only with io_map.
-        self.write_count = io_map.write_count if io_map is not None else self.cpu_map.write_count
+        self.write_count = self.cpu_map.write_count
         self.read_count = self.cpu_map.read_count
         self.mod_buf_to_write = [0] * self.write_count
         self.mod_buf_to_read = [0] * self.read_count
-        self.mod_buf_to_read[7:12] = [1234, encode_int16(-567), 2400, 1200, 330]
-        self.mod_buf_to_read[12] = 0x4000 | 470  # 4.70 kOhm
-        self.mod_buf_to_read[13] = 0x03FF
-        self.mod_buf_to_read[14] = encode_int16(-123)
-        _, first, count = self.cpu_map.uart_buffers[0]
+        cm = self.cpu_map
+        for i, value in enumerate([1234, encode_int16(-567), 2400, 1200, 330]):
+            self.mod_buf_to_read[cm.read_index(f'ADC{i}_val')] = value
+        self.mod_buf_to_read[cm.read_index('Ohm_val')] = 0x4000 | 470  # 4.70 kOhm
+        self.mod_buf_to_read[cm.read_index('DIN')] = 0x03FF
+        self.mod_buf_to_read[cm.read_index('DataI1')] = encode_int16(-123)
+        _, first, count = cm.uart_buffers[0]
         self.mod_buf_to_read[first:first + count] = pack_data_t(b'STM32 SIM')[:count]
+        # Status block (BootId changes at every "boot").
+        self.boot_id = secrets.randbits(16) or 1
+        self.board_error = 0  # BoardErr word to report (tests set bits to fake an absent board).
+        self.module_valid = 0xFFFF  # MeasValid bits to report.
+        self.module_stalled = False  # True: meters stop updating (counters frozen).
+        self._reads = 0
+        if cm.has_read('BootId'):
+            self.mod_buf_to_read[cm.read_index('BootId')] = self.boot_id
+        self._encoder = (cm.write_index('DataO1'), cm.write_index('DataO2'))
         self.encoder_triggers = 0
         self.io_map = io_map
         self.cases = list(cases)
@@ -73,17 +82,17 @@ class Stm32Simulator:
         return self.mod_buf_to_read[address:address + count]
 
     def write(self, slave, address, values):
-        """FC06/FC16 into mod_buf_to_write[0..28], as the firmware callback."""
+        """FC06/FC16 into mod_buf_to_write, as the firmware callback."""
         self._check_slave(slave)
         words = register_words(values)
         if type(address) is not int or address < 0 or not words or address + len(words) > self.write_count:
             raise ValueError(f'Vùng ghi ngoài mod_buf_to_write[0..{self.write_count - 1}].')
         self.mod_buf_to_write[address:address + len(words)] = words
         # Only the documented auto-clear behavior.
-        if (self.mod_buf_to_write[1] == 1 and self.mod_buf_to_write[13] & 0x8000
-                and self.mod_buf_to_write[14]):
+        o1, o2 = self._encoder
+        if self.mod_buf_to_write[1] == 1 and self.mod_buf_to_write[o1] & 0x8000 and self.mod_buf_to_write[o2]:
             self.encoder_triggers += 1
-            self.mod_buf_to_write[13:15] = [0, 0]
+            self.mod_buf_to_write[o1] = self.mod_buf_to_write[o2] = 0
         self._pending.append((self._effective_at(self.clock()), tuple(self.mod_buf_to_write)))
         self._sync()
 
@@ -112,7 +121,7 @@ class Stm32Simulator:
         return sample
 
     def _stimuli(self, image):
-        if self.io_map is None or image[WriteRegister.Mode] != 1:
+        if self.io_map is None or image[1] != 1:  # Mode = DO index 1 in every map.
             return {}
         return self.io_map.inverse({a: image[a] for a in range(1, len(image))})
 
@@ -123,20 +132,37 @@ class Stm32Simulator:
 
     def _measure_selected(self):
         sample = self._sync()
-        if self.loop_ms:
-            # One LSB of ADC2 noise that changes with every completed loop, so
-            # the self-test can estimate the loop period from FC03 polling
-            # (ADC2 carries no bench measurement in the A45 map).
-            loop = round((sample - self._t0) / (self.loop_ms / 1000))
-            self.mod_buf_to_read[ReadRegister.ADC2_val] = 2400 + loop % 2
-        if self.io_map is None or self._image[WriteRegister.Mode] != 1:
+        cm = self.cpu_map
+        self._reads += 1
+        # Completed main loops (or reads, without a loop model).
+        loops = round((sample - self._t0) / (self.loop_ms / 1000)) if self.loop_ms else self._reads
+        if cm.has_read('LoopCnt'):
+            self.mod_buf_to_read[cm.read_index('LoopCnt')] = loops & 0xFFFF
+            self.mod_buf_to_read[cm.read_index('ModeEcho')] = self._image[1]
+            self.mod_buf_to_read[cm.read_index('BoardErr')] = self.board_error
+            self.mod_buf_to_read[cm.read_index('BootId')] = self.boot_id
+        if self.io_map is None:
             return
-        mux = self._image[self.io_map.mux]
+        counters = set()
         for sid, entry in self.io_map.inputs.items():
-            if (entry['status'] != 'unsupported' and entry.get('kind') == 'adc'
-                    and self.io_map.mux_word(entry) == mux):
-                self.mod_buf_to_read[ReadRegister[entry['register']]] = self.io_map.encode_input(
-                    sid, self.response(sid, sample))
+            if entry['status'] == 'unsupported' or entry.get('kind') not in ('adc', 'module'):
+                continue
+            if entry['kind'] == 'module':
+                counters.add(entry['counter'])
+            if entry.get('mux') is not None:
+                selected = self._image[self.io_map.mux_addresses[self.io_map.mux_register_of(entry)]]
+                if selected != self.io_map.mux_word(entry):
+                    continue
+            if self._image[1] != 1:
+                continue  # MCU follows the HMI, not the PC: no PC stimulus.
+            self.mod_buf_to_read[cm.read_index(entry['register'])] = self.io_map.encode_input(
+                sid, self.response(sid, sample))
+        if counters and cm.has_read('MeasValid'):
+            # Meters on the CPU's USART1 bus: one complete reading per loop.
+            self.mod_buf_to_read[cm.read_index('MeasValid')] = self.module_valid
+            if not self.module_stalled:
+                for name in counters:
+                    self.mod_buf_to_read[cm.read_index(name)] = loops & 0xFFFF
 
     def response(self, sid, now=None):
         """Most specific fixture case matching the active stimuli (0 if none).
@@ -169,15 +195,15 @@ class Stm32Simulator:
 
 
 class Stm32RtuSlave:
-    """CPUv1.0 Modbus RTU slave (FreeModbus) seen from the wire: RTU bytes in,
+    """STM32 CPU Modbus RTU slave (FreeModbus) seen from the wire: RTU bytes in,
     RTU bytes out, or ``None`` for silence.
 
     - Wrong CRC, another slave ID or a broadcast: frame dropped, no reply.
     - FC03 reads ``mod_buf_to_read``; FC06/FC16 write ``mod_buf_to_write``;
       address = array index (the FreeModbus +1/-1 cancel out).
-    - Exception 03 for a bad quantity/length, 02 outside the arrays (ASSUMED
-      limits: 30 DI / 29 DO registers, plus any DO registers the profile
-      declares as a proposed firmware extension), 01 for any other function code. The
+    - Exception 03 for a bad quantity/length, 02 outside the register map
+      (54 DI / 40 DO; the firmware arrays hold 64 words but nothing is
+      mapped past the map), 01 for any other function code. The
       firmware also accepts FC17; the PC never sends it, so it is not simulated.
     """
     def __init__(self, simulator):

@@ -3,10 +3,11 @@
 Phần mềm giao diện và điều hành giá thử bằng Python + PySide6 (Qt Widgets + QML),
 dùng chung cho nhiều giá thử thông qua **profile JSON**. Cấu hình đầu tiên là
 **A45 / khối 1101K-10** (24 tham số). PC là Modbus RTU Master điều khiển một
-STM32 **CPUv1.1** (Slave 11); CPU điều khiển tiếp các bo matrix rơ-le, MUX và rơ-le nguồn.
-Bộ chạy bài chạy trên COM ảo (STM32 giả lập, khung Modbus RTU thật) và trên COM thật có
-kiểm soát (tự kiểm tra ngay; bài đo khi ánh xạ đã đo kiểm). Có trang **Test Modbus** để
-kiểm từng rơ-le/kênh.
+STM32 **CPUv1.1** (Slave 11, firmware bản đồ thanh ghi gom nhóm 2026-11-25 trong
+`D:\01_Projects\2026_DT_Chinh\PM_STM32`); CPU điều khiển tiếp 1 RLPW, 4 RLMatrix, 4 RLMUX và
+đọc các module đo dòng/áp. Bộ chạy bài chạy trên COM ảo (STM32 giả lập, khung Modbus RTU
+thật) và trên COM thật (cần người vận hành xác nhận trước mỗi lượt). Yêu cầu phần mềm và
+bản đồ thanh ghi: [Yeu cau gia thu.md](Yeu%20cau%20gia%20thu.md).
 
 ## Tài liệu
 
@@ -44,22 +45,31 @@ Nếu shell không activate được, dùng `conda run -n qt_env python ...`.
 - **Modbus RTU** → chọn COM, baudrate → Kết nối: mở COM thật, phần mềm tự đọc một FC03 tới
   CPU (slave theo profile, A45 = 11). Có trả lời → **"Sẵn sàng · COM THẬT"**; không trả lời →
   "Không có phản hồi STM32 (slave N)" kèm gợi ý (công tắc ID trên bo CPU, dây A/B, baud).
-  **UART** chỉ mở cổng serial thuần. Hướng dẫn: [05 Vận hành mục 1](docs/05_VAN_HANH_GIAO_DIEN.md#1-kết-nối-và-bảng-hai-mảng-thanh-ghi).
+  Chỉ có hai chế độ: **Mô phỏng** và **Modbus RTU**. Kiểm đường truyền: Chi tiết → "Đọc thử"
+  (chỉ đọc) và "Hai mảng STM32". Hướng dẫn: [05 Vận hành mục 1](docs/05_VAN_HANH_GIAO_DIEN.md#1-kết-nối-và-bảng-hai-mảng-thanh-ghi).
 - "Đã mở COM" chỉ là đã mở cổng, chưa xác nhận slave trả lời.
+- **Phần mềm PC và firmware CPU phải cùng bản đồ thanh ghi** (bản gom nhóm 2026-11-25). Firmware
+  CPU cũ (Power ở index 12, Matrix ở 18–19) không dùng được với phần mềm này.
 
 ### Chạy trên mạch thật
-- **Tự kiểm tra giá thử** (D01 truyền thông, D02 chu kỳ vòng lặp CPU): chạy được ngay khi
-  "Sẵn sàng · COM THẬT", sau hộp thoại xác nhận; chỉ ghi trạng thái an toàn (mọi rơ-le nhả).
-- **Bài đo** chỉ chạy khi mọi ánh xạ bài dùng đã `verified` trong `hardware.json`, D02 đạt
-  trên kết nối đó, và người vận hành xác nhận. Thiếu điều kiện nào thì hộp thoại liệt kê rõ.
-  Thời gian chờ trên mạch thật không bị chia hệ số mô phỏng. Chi tiết: [05 Vận hành mục 3](docs/05_VAN_HANH_GIAO_DIEN.md).
+- **Tự kiểm tra giá thử** chỉ còn **D01 – Truyền thông** (ghi Mode/trạng thái an toàn có ACK
+  rồi đọc FC03). Chạy được ngay khi "Sẵn sàng · COM THẬT", sau hộp thoại xác nhận.
+- **Bài đo** chạy khi mọi ánh xạ bài dùng là `verified` trong `hardware.json` (A45: đã đánh dấu
+  hết) và người vận hành xác nhận hộp thoại "Chạy trên MẠCH THẬT". Thời gian chờ trên mạch thật
+  không bị chia hệ số mô phỏng. Chi tiết: [05 Vận hành mục 3](docs/05_VAN_HANH_GIAO_DIEN.md).
+- Khi đọc số đo, phần mềm kiểm khối trạng thái của CPU: `BootId` đổi (CPU reset), `ModeEcho` ≠ 1,
+  module đo không cập nhật/không hợp lệ → **ERROR**, dừng lượt,
+  không tự ghi lại. PC chỉ làm việc với CPU: không xét `BoardErr` (bo con), chạy được khi chưa cắm bo con.
 
-### Test Modbus
-Mục **⇄ Test Modbus** trên thanh bên: lấy quyền điều khiển CPU (Mode=1), bật/tắt từng rơ-le
-nguồn, nối chân qua lưới matrix 8×4 của từng bo, chọn kênh MUX rồi đọc ADC, đặt DAC/DOUT,
-nút **Về an toàn**, bảng thanh ghi thô (tự đọc định kỳ) và nhật ký khung TX/RX xuất ra file.
-Dùng chung luật an toàn với bộ chạy bài (liên động, ngắt trước đóng sau, chặn kênh MUX ≥ 32).
-Thử trước trên COM ảo. Chi tiết: [05 Vận hành mục 2](docs/05_VAN_HANH_GIAO_DIEN.md).
+### Nguồn giữ qua các bài
+- P01 bật AC 22 V (3 pha) và P02 bật +27 V, ±15 V; các nguồn này **giữ nguyên** qua P03–P24
+  (giữa các bài chỉ nhả tín hiệu matrix/MUX/DAC). ±12 V, ±5 V luôn cấp, không qua rơ-le.
+- P03–P24 chỉ chạy khi nguồn đang giữ; chạy riêng một bài mà chưa có nguồn → BLOCKED
+  "chạy P01, P02 trước".
+- Nguồn bị **ngắt** khi: hết lượt tự động, bấm Dừng, P01/P02 FAIL, bấm **⏻ Ngắt nguồn**, ngắt
+  kết nối hoặc đóng ứng dụng. Tạm dừng vẫn giữ nguồn.
+- Dòng "Nguồn · lệnh CPU đã nhận" trên màn hình chính cho biết trạng thái rơ-le nguồn theo ACK
+  (không phải số đo).
 
 ### Chạy bài
 1. Nhập serial khối (không cần với tự kiểm tra), chọn chế độ: **Tự kiểm tra giá thử**,
@@ -67,9 +77,9 @@ Thử trước trên COM ảo. Chi tiết: [05 Vận hành mục 2](docs/05_VAN_
 2. **Bắt đầu kiểm tra**. Mỗi bài: ghi lệnh xuống STM32 → chờ ổn định → đọc số đo →
    so dải cho phép → về trạng thái an toàn.
 3. Nút Bắt đầu chuyển thành **Dừng** (màu đỏ) khi đang chạy; dừng kết thúc lượt
-   kiểm tra và đưa về trạng thái an toàn.
+   kiểm tra và đưa về trạng thái an toàn toàn bộ (ngắt cả nguồn).
 4. **Tạm dừng** (màu vàng):
-   - Giao dịch đang dở được hoàn tất, rồi đầu ra về trạng thái an toàn. Bài đang chạy được ghi "Tạm dừng", không tính vào kết quả.
+   - Giao dịch đang dở được hoàn tất, rồi tín hiệu về trạng thái an toàn (nguồn vẫn giữ). Bài đang chạy được ghi "Tạm dừng", không tính vào kết quả.
    - Bấm **Tiếp tục** (màu xanh): bài đó chạy lại từ đầu, sau đó chạy tiếp các bài còn lại.
    - Nếu bấm giữa hai bài thì dừng ngay. Nếu bài đang ở bước kết thúc thì bài được làm xong rồi mới dừng.
    - Khi đang tạm dừng, bấm Dừng hoặc Ngắt kết nối sẽ kết thúc lượt (ABORTED).
@@ -77,7 +87,7 @@ Thử trước trên COM ảo. Chi tiết: [05 Vận hành mục 2](docs/05_VAN_
 Kết quả: PASS, FAIL, ERROR (lỗi giao tiếp/mẫu), BLOCKED (thiếu đặc tả hoặc phần
 cứng chưa đáp ứng), SKIPPED (bài phụ thuộc chưa PASS), ABORTED, Tạm dừng (lần
 chạy bị tạm dừng, đã chạy lại). Profile A45 hiện
-cho **24/24 PASS mô phỏng** với ánh xạ phần cứng giả định
+cho **24/24 PASS mô phỏng** (dữ liệu demo của `mock.json`, không phải kết quả thật)
 (chi tiết: [06_CAU_HINH_PROFILE.md](docs/06_CAU_HINH_PROFILE.md#hiện-trạng-profile-a45--khối-1101k-10)).
 
 **Nhập tay**: số đo bằng thiết bị ngoài (ví dụ tần số 3 pha ở P01, đo bằng oxilo)
@@ -113,7 +123,7 @@ tự chạy tiếp. **Phiên mới** không reset phần cứng.
 python -B -m unittest discover -s tests -v          # toàn bộ test (không mở COM thật)
 python -B -m unittest tests.test_stm32_bench -v     # một module
 python -m tests.preview_main --state finished --capture captures/main_finished.png
-python -m tests.preview_main --profile configs/a45/system.json
+python -m tests.preview_main --state running --capture captures/main_running.png
 python -m tests.preview_stm32                       # màn hình hai mảng, giả lập
 python -m tests.preview_login --width 1280 --capture captures/login.png
 python -m tests.preview_widgets                     # gallery widget/QSS

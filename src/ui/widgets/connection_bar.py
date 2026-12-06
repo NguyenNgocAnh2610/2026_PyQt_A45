@@ -164,9 +164,7 @@ class ConnectionDetails(QDialog):
                     lines.extend(f"{result['address'] + index}: {value} (0x{value:04X})"
                                  for index, value in enumerate(result['values']))
                 self.output.setPlainText('\n'.join(lines))
-        if self.bar.adapter.currentData() == 'uart' and result is None:
-            self.output.setPlainText(backend.uart_last_hex)
-        elif result is None:
+        if result is None:
             self.output.clear()
 
 
@@ -187,7 +185,6 @@ class ConnectionBar(QFrame):
         self.adapter = QComboBox()
         self.adapter.addItem('Mô phỏng', 'mock')
         self.adapter.addItem('Modbus RTU', 'rtu')
-        self.adapter.addItem('UART', 'uart')
         self.adapter.setAccessibleName('Loại kết nối')
         row.addWidget(self.adapter)
         row.addWidget(QLabel('COM'))
@@ -244,7 +241,7 @@ class ConnectionBar(QFrame):
             combo.setMinimumContentsLength(4)
         self.slave.setMinimumContentsLength(2)
         # Include row padding in popup height so the final choice is not clipped.
-        self.adapter.view().setMinimumHeight(3 * 36 + 8)
+        self.adapter.view().setMinimumHeight(2 * 36 + 8)
         self.baud.view().setMinimumHeight(8 * 36 + 8)
         self.slave.view().setMinimumHeight(6 * 36 + 8)
         self.adapter.setMinimumWidth(150)
@@ -281,10 +278,15 @@ class ConnectionBar(QFrame):
         self.port.view().setMinimumHeight(min(self.port.count(), 6) * 36 + 8)
         self.port.setCurrentIndex(max(0, self.port.findData(previous)))
 
+    def _disconnect(self):
+        """Disconnect; the backend switches held supplies off first when it can."""
+        request = getattr(self.backend, 'request_disconnect', None)
+        (request or self.backend.disconnect_device)()
+
     def _change_mode(self):
         # Never label a live mock connection as an RTU connection.
         if self.backend.connection != 'Chưa kết nối':
-            self.backend.disconnect_device()
+            self._disconnect()
         self.refresh()
         self.mode_changed.emit()
 
@@ -301,7 +303,7 @@ class ConnectionBar(QFrame):
         if self.backend.busy or self.backend.closed:
             return
         if self.backend.serial_state in ('connecting', 'open'):
-            self.backend.disconnect_device()
+            self._disconnect()
             return
         if not self.simulation_selected:
             if self.port.currentData() is None or self.baud.currentData() is None:
@@ -317,7 +319,7 @@ class ConnectionBar(QFrame):
         if self.backend.connection == 'Chưa kết nối':
             self.backend.connect_device()
         else:
-            self.backend.disconnect_device()
+            self._disconnect()
 
     def refresh(self):
         idle = not self.backend.busy and not self.backend.closed

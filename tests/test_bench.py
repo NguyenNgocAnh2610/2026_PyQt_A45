@@ -198,9 +198,9 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(b.attempt['status'], 'BLOCKED')
         self.assertEqual(b.session['verdict'], 'Chưa đầy đủ')
         self.assertIsNone(b.device.communication.transport.last_case)
-        # A45 uses the STM32 runner: a BLOCKED test writes nothing to the banks
-        # (37 words: CPUv1.1 map plus the proposed Matrix2_0…Matrix4_1 registers).
-        self.assertEqual(b.device.stm32_simulator.mod_buf_to_write, [0] * 37)
+        # A45 uses the STM32 runner: a BLOCKED test writes nothing to the banks.
+        written = b.device.stm32_simulator.mod_buf_to_write
+        self.assertEqual(written, [0] * len(written))
 
     def test_busy_guards_and_view_selection_do_not_change_running_test(self):
         b = self.backend()

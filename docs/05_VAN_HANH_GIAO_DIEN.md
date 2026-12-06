@@ -1,21 +1,21 @@
 # Vận hành trên giao diện
 
-Cách dùng các màn hình chẩn đoán (thanh kết nối, hai mảng thanh ghi, trang Test Modbus) và điều kiện để chạy bài trên mạch thật. Quy trình ghép mạch cho giá thử mới: [07 Chuyển giá thử](07_CHUYEN_GIA_THU_MOI.md) mục 5.
+Cách dùng các màn hình chẩn đoán (thanh kết nối, hai mảng thanh ghi), nguồn giữ qua các bài và điều kiện để chạy bài trên mạch thật. Quy trình ghép mạch cho giá thử mới: [07 Chuyển giá thử](07_CHUYEN_GIA_THU_MOI.md) mục 5.
 
 ## Mục lục
 
 - [1. Kết nối và bảng hai mảng thanh ghi](#1-kết-nối-và-bảng-hai-mảng-thanh-ghi)
-- [2. Trang "Test Modbus" (`src/ui/widgets/modbus_test.py`)](#2-trang-test-modbus-srcuiwidgetsmodbus_testpy)
+- [2. Nguồn giữ qua các bài và nút Ngắt nguồn](#2-nguồn-giữ-qua-các-bài-và-nút-ngắt-nguồn)
 - [3. Điều kiện chạy trên mạch thật (đã có trong phần mềm)](#3-điều-kiện-chạy-trên-mạch-thật-đã-có-trong-phần-mềm)
 
 ## 1. Kết nối và bảng hai mảng thanh ghi
 
-1. Thanh Kết nối: chọn **Modbus RTU** (hoặc **UART** để mở cổng serial thuần), COM, baudrate → **Kết nối**. Thao tác quét danh sách COM (`available_serial_ports()`) không mở hay thăm dò cổng. Với profile adapter `stm32`, mở cổng Modbus RTU xong phần mềm **tự đọc một FC03** tới slave của profile (không ghi gì): trả lời hợp lệ → **"Sẵn sàng · COM THẬT"**; không trả lời → "Không có phản hồi STM32 (slave N)" kèm gợi ý kiểm tra công tắc ID, dây A/B, baud; cổng đóng sau timeout như mọi giao dịch lỗi.
-2. **8N1 · Chi tiết**: chỉnh data bits/parity/stop bits/timeout trước khi nối; **Đọc một lần** `FC03`/`FC04` theo Slave ID, địa chỉ zero-based thập phân, số thanh ghi. Chế độ UART hiển thị byte nhận được dạng hex.
+1. Thanh Kết nối: chọn **Mô phỏng** hoặc **Modbus RTU** (không còn UART), COM, baudrate → **Kết nối**. Thao tác quét danh sách COM (`available_serial_ports()`) không mở hay thăm dò cổng. Với profile adapter `stm32`, mở cổng Modbus RTU xong phần mềm **tự đọc một FC03** tới slave của profile (không ghi gì): trả lời hợp lệ → **"Sẵn sàng · COM THẬT"**; không trả lời → "Không có phản hồi STM32 (slave N)" kèm gợi ý kiểm tra công tắc ID, dây A/B, baud; cổng đóng sau timeout như mọi giao dịch lỗi.
+2. **8N1 · Chi tiết**: chỉnh data bits/parity/stop bits/timeout trước khi nối; **Đọc một lần** `FC03`/`FC04` theo Slave ID, địa chỉ zero-based thập phân, số thanh ghi.
 3. **Hai mảng STM32 · Giả lập / COM thật** (`src/ui/widgets/stm32_registers.py`):
-   - Bảng tên thanh ghi theo bản đồ của profile (`hardware.cpu_map`; A45 = CPUv1.1, DI đọc 1–42). Rê chuột lên tên thanh ghi để xem lưu ý (Matrix, CDT, encoder…). Có **Tự đọc mỗi … ms** (chỉ đọc FC03, tự dừng khi ẩn).
+   - Bảng tên thanh ghi theo bản đồ của profile (`hardware.cpu_map`; A45 = CPUv1.1 gom nhóm, DI đọc 1–53; cột Giải mã hiện số đo module, ModeEcho, BoardErr). Rê chuột lên tên thanh ghi để xem lưu ý (Matrix, CDT, encoder…). Có **Tự đọc mỗi … ms** (chỉ đọc FC03, tự dừng khi ẩn).
    - Mặc định **GIẢ LẬP** qua COM ảo ([03 Luồng Modbus](03_LUONG_MODBUS_TRONG_CODE.md) mục 7), không cần COM thật. Để nối mạch thật: mở COM ở chế độ Modbus RTU, bỏ chọn giả lập (ô "CPU slave" cố định theo `stm32_io.slave`, không sửa được), bấm **đọc FC03 trước**.
-   - Ghi `MUX` có kênh ≥ 32 bị **từ chối** trước khi gửi (firmware RLMUX không kiểm giới hạn).
+   - Ghi `MUX`…`MUX4` có kênh ≥ 32 bị **từ chối** trước khi gửi (firmware RLMUX không kiểm giới hạn).
    - Sửa ô trên bảng ghi chỉ sửa **bản nháp** (`backend.stm32.mod_buf_to_write`); những ô chưa nhập không bao giờ được gửi. Chọn vùng địa chỉ rồi bấm gửi (`FC06`/`FC16`); giá trị được chụp tại thời điểm gửi.
    - Đổi nguồn giả lập/thật **không tự gửi** bản nháp. Khi bộ chạy bài đang chạy, bảng DI hiển thị lần đọc mới nhất của bộ chạy bài (chỉ xem).
    - Dòng **Khung RTU gần nhất** hiện TX/RX dạng hex của nguồn đang chọn. Khung được dựng lại từ PDU và CRC tính lại (Qt không cho lấy byte thô); dùng để đối chiếu với máy dò Modbus.
@@ -30,58 +30,34 @@ backend.request_stm32(simulation=True)                    # đọc FC03 (slave t
 backend.request_stm32(simulation=True, address=1, count=2)  # ghi FC16 Mode+Plan
 ```
 
-## 2. Trang "Test Modbus" (`src/ui/widgets/modbus_test.py`)
+## 2. Nguồn giữ qua các bài và nút Ngắt nguồn
 
-Mục riêng trên thanh bên trái, ba tab. Bị khóa khi bộ chạy bài đang chạy; bộ chạy bài cũng không bắt đầu khi công cụ còn
-lệnh đang chờ. Chọn **COM ảo** để thử trước, **COM thật** khi cổng đã mở ở chế độ Modbus RTU.
+Trang "Test Modbus" đã gỡ theo yêu cầu người dùng (2026-11-25). Kiểm đường truyền bằng "Đọc thử" và hộp thoại "Hai
+mảng STM32" ở mục 1.
 
-- **Điều khiển qua CPU** (cùng `Stm32IoMap` với bộ chạy bài). PC **không** nói chuyện với bo con: PC ghi thanh ghi
-  của CPU (slave 11), mỗi vòng lặp CPU tự gửi tiếp xuống bus riêng của nó (`CpuMap.forwards`: `Power` → RLPW ID 3,
-  `Matrix0/1` → RLMatrix ID 6, `MUX` → RLMUX ID 2). Dòng "Đường đi lệnh" và tiêu đề từng nhóm ghi rõ thanh ghi CPU và
-  bo nhận; bo profile không dùng (bo switch) ghi "không lắp". "CPU slave" là ID của CPU, không phải của bo con.
-  - **Phần mềm ép nguyên tắc này**: `Backend.check_cpu_slave()` từ chối mọi yêu cầu FC03/06/16 (đọc, ghi thô, công cụ)
-    tới slave khác `stm32_io.slave`; ô "CPU slave" ở trang này, ở bảng thanh ghi và ô "ID CPU" trên thanh kết nối chỉ
-    hiển thị, không sửa được (đổi trong `hardware.json`). Bộ chạy bài và bước xác minh khi mở cổng vốn chỉ dùng
-    `stm32_io.slave`. Ngoại lệ duy nhất: "Đọc thử" trong Chi tiết kết nối (chỉ đọc FC03/04, ID tùy ý) để dò ID của bo
-    CPU khi không có phản hồi.
-  - **Lấy quyền điều khiển**: ghi `Mode=1`, `Plan=2` và toàn bộ trạng thái an toàn. Sau đó trạng thái đầu ra "đã biết"
-    (theo ACK); mọi nút điều khiển mới mở. Trên COM thật có hộp thoại xác nhận.
-  - **Về an toàn**: ghi lại toàn bộ trạng thái an toàn (dùng được cả khi trạng thái chưa biết). **Trả về HMI**: `Mode=0`
-    (CPU tự bật VDD1–3; có xác nhận).
-  - **Rơ-le nguồn**: 12 nút RL1–RL12 có tên tín hiệu; RL8–10 (bit 7–9, HMI ép bật) bị khóa. Liên động AC 36/22 V áp như
-    bộ chạy bài; đóng nguồn trên COM thật phải xác nhận.
-  - **Bo matrix**: một tab mỗi bo (ID 6; ID 7–9 ghi "cần sửa FW"), lưới đầu ra × đầu vào. Bấm ô = nối chân với nguồn đó
-    (nhả nguồn cũ, chờ `break_ms`, rồi đóng); cột "Hở" = nhả. Ô DAC dùng giá trị "Mức DAC". Rê chuột lên ô để xem
-    thanh ghi/bit.
-  - **MUX**: chọn kênh cho từng bank (31 = hở hết), ghi rồi tự đọc lại sau `di_update_ms + mux_settle_ms`; hiển thị giá
-    trị của tín hiệu gán cho kênh đó.
-  - **DAC** (V theo hệ số giả định) và **DOUT** bit 0–9.
-  - **Giá trị CPU đọc được**: ADC0–4 (V), điện trở, DIN, giờ cập nhật; nút Đọc và tự đọc (200–5000 ms, mặc định 500).
-    Tự đọc là **đọc nền** (`request_stm32(background=True)`): không khóa nút, không đổi dòng trạng thái; lệnh bấm trong
-    lúc đọc được xếp hàng và gửi ngay khi lượt đọc trả về (lượt đọc lỗi → hủy lệnh chưa gửi, đầu ra không đổi). Ô số cố
-    định, chỉ vẽ lại khi giá trị đổi. Đọc nhanh hơn chu kỳ vòng lặp CPU (D02) chỉ lặp lại số cũ.
-  - Lỗi/timeout giữa chuỗi: dừng, **không tự gửi lại**, trạng thái đầu ra thành "chưa biết". Ghi thanh ghi thô ở tab bên
-    cạnh cũng làm trạng thái thành "chưa biết". ACK không chứng minh rơ-le đã đóng: kiểm bằng đồng hồ/đo ngược.
-- **Thanh ghi CPU**: bảng hai mảng như hộp thoại ở bước 3 phía trên, theo bản đồ của profile. Tự đọc cũng là đọc nền;
-  bấm "Gửi" trong lúc đọc nền thì lệnh ghi được gửi ngay sau lượt đọc.
-- **Nhật ký**: các thao tác của công cụ và khung RTU TX/RX (cả COM ảo và COM thật, 500 khung gần nhất), xuất ra `.txt`.
-
-Quy trình kiểm một rơ-le / một điểm giao matrix / một kênh MUX trên mạch: [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 7, 10; đạt thì đổi `status`
-mục tương ứng trong `hardware.json` thành `verified`.
+- P01 đóng 3 rơ-le AC 36 V, sau 2 phút chuyển sang 3 rơ-le AC 22 V (ngắt trước đóng sau) và **giữ** 22 V; P02 đóng +27 V,
+  +15 V, −15 V và **giữ**. ±12 V, ±5 V luôn cấp cho CPU/bo con, không qua rơ-le.
+- P03–P24 (`power: require`) chỉ chạy khi nguồn đang giữ (P01, P02 đã PASS và chưa bị ngắt). Chạy riêng một bài khi chưa có
+  nguồn → BLOCKED "Chưa cấp nguồn cho khối: chạy P01, P02 trước"; phần mềm không tự chạy P01, P02.
+- Giữa các bài chỉ trả **tín hiệu** về an toàn (bo matrix nhả, mọi MUX về kênh 31, DAC = 0); thanh ghi `Power` giữ nguyên.
+- **Ngắt nguồn** (ghi trạng thái an toàn toàn bộ, `Power = 0`) khi: hết lượt tự động, bấm Dừng, P01/P02 FAIL, bấm
+  **⏻ Ngắt nguồn**, ngắt kết nối, đóng ứng dụng. Tạm dừng và chạy bằng tay vẫn giữ nguồn.
+- Dòng "Nguồn · lệnh CPU đã nhận" trên màn hình chính: trạng thái từng nguồn theo ACK (BẬT / TẮT / Chưa biết), không phải
+  số đo.
+- Lỗi truyền thông giữa chừng: không tự ghi lại; thông báo ghi "ĐẦU RA/NGUỒN CÓ THỂ VẪN ĐÓNG". Bấm **Ngắt nguồn** (kết nối
+  lại trước nếu COM đã đóng) hoặc ngắt nguồn bằng tay.
 
 ## 3. Điều kiện chạy trên mạch thật (đã có trong phần mềm)
 
-Phần mềm cho phép chạy trên COM thật khi đã xác minh CPU (FC03 lúc mở cổng). Điều kiện được **kiểm trong code**, không
-bật bằng một cờ:
+Phần mềm cho phép chạy trên COM thật khi đã xác minh CPU (FC03 lúc mở cổng). Điều kiện được **kiểm trong code**:
 
-1. **Tự kiểm tra** (D01 truyền thông, D02 chu kỳ vòng lặp): chạy được ngay sau khi xác nhận; chỉ ghi trạng thái an toàn.
-2. **Bài đo**: chỉ chạy khi
-   - mọi ánh xạ bài dùng (output/pin, bo matrix, DAC, input) đã `verified` trong `hardware.json`
-     (`profiles.stm32_unverified`);
-   - D02 đạt **trên chính kết nối thật này** và chu kỳ đo được ≤ `di_update_ms / 2`;
-   - người vận hành xác nhận hộp thoại "Chạy trên MẠCH THẬT".
-3. Trên mạch thật: thời gian chờ **không** chia hệ số mô phỏng; phiên ghi `simulation: false`, `cpu_map`, sự kiện xác nhận.
-   Lỗi giữa chừng → ERROR, không tự ghi lại trạng thái an toàn (dùng "Về an toàn" ở trang Test Modbus).
-4. Trước khi đổi `verified`: dùng trang Test Modbus kiểm từng rơ-le nguồn, từng điểm giao matrix, từng kênh MUX bằng đồng
-   hồ; đo bảng DAC; đối chiếu ADC với đồng hồ chuẩn; thử rút cáp/timeout; chạy D02 sau khi sửa firmware ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 9).
-5. `production_ready` vẫn `false`: profile chưa được phê duyệt toàn bộ; việc mở từng bài dựa vào `verified` từng mục.
+1. **Firmware CPU phải là bản đồ thanh ghi gom nhóm 2026-11-25** (`Yeu cau gia thu.md` mục 11). Firmware cũ sẽ nhận lệnh
+   vào sai thanh ghi.
+2. **Tự kiểm tra** chỉ còn **D01 – Truyền thông**: chạy được ngay sau khi xác nhận; chỉ ghi trạng thái an toàn.
+3. **Bài đo**: mọi ánh xạ bài dùng là `verified` trong `hardware.json` (A45: đánh dấu hết theo quyết định người dùng) và
+   người vận hành xác nhận hộp thoại "Chạy trên MẠCH THẬT" trước mỗi lượt. Không còn điều kiện D02.
+4. Mỗi lần đọc số đo, phần mềm kiểm khối trạng thái CPU (DI 50–53): `BootId` khác lúc kết nối (CPU reset), `ModeEcho` ≠ 1
+   → ERROR, dừng lượt. `BoardErr` chỉ hiển thị trong Hai mảng STM32, không chặn bài (chạy được khi chưa cắm bo con). Số đo module (dòng AC/DC, áp AC) chỉ nhận khi bộ đếm cập nhật
+   đã tăng và bit `MeasValid` bật.
+5. Trên mạch thật: thời gian chờ **không** chia hệ số mô phỏng; phiên ghi `simulation: false`, `cpu_map`, sự kiện xác nhận.
+6. `production_ready` vẫn `false`.

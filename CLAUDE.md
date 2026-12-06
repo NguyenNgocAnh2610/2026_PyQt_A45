@@ -13,11 +13,10 @@ conda run -n qt_env python main.py                                  # Login (dem
 conda run -n qt_env python main.py --profile configs/a45/system.json
 conda run -n qt_env python -B -m unittest discover -s tests         # toàn bộ test
 conda run -n qt_env python -B -m unittest tests.test_stm32_bench -v # một module
-conda run -n qt_env python -B -m unittest tests.test_stm32_bench.Stm32RunnerTests.test_p02_writes_power_then_reads_current_and_returns_safe
+conda run -n qt_env python -B -m unittest tests.test_stm32_bench.Stm32RunnerTests.test_manual_p01_p02_then_p07_keeps_supplies_between_tests
 conda run -n qt_env python -m tests.preview_main --state finished --capture <file.png>  # preview + chụp ảnh
 conda run -n qt_env python -m tests.preview_stm32                   # màn hình hai mảng STM32, giả lập
 conda run -n qt_env python -m tests.preview_widgets                 # gallery widget/QSS
-conda run -n qt_env python -m tests.preview_main --state modbus     # trang Test Modbus trên COM ảo
 ```
 
 - Không có build, formatter hay linter. Test dùng `unittest` + `PySide6.QtTest`, không mở COM thật.
@@ -41,13 +40,13 @@ conda run -n qt_env python -m tests.preview_main --state modbus     # trang Test
 - `src/storage.py`: checkpoint phiên JSON nguyên tử trong worker.
 
 **Hai adapter của bộ chạy bài** (`hardware.adapter`):
-- `stm32` (profile A45): ghi/đọc hai mảng STM32 qua Modbus RTU FC03/06/16, 115200 8N1. Bản đồ theo firmware chọn bằng `hardware.cpu_map` (`CPU_MAPS` trong `src/common/stm32.py`): A45 = **CPUv1.1** (slave 11 = 8 + công tắc ID, DO 31 word với `Matrix0/1` ở 18–19 và `CDT` ở 20, DI 43 word); CPUv1.0 (slave 9, DO 29 / DI 30) là mặc định cho profile không khai báo. DO và DI **độc lập**: cùng địa chỉ không phải đọc lại giá trị đã ghi. Địa chỉ zero-based = chỉ số mảng. Đừng dùng `WriteRegister`/`ReadRegister` (chỉ là CPUv1.0) cho code theo profile; dùng `cpu_map.write_index()`.
-  - Mở COM thật ở chế độ Modbus RTU → `bench_connect(simulation=False)` (FC03) → `READY_REAL`. Tự kiểm tra chạy ngay; bài đo bị chặn bởi `real_run_blockers()` (ánh xạ chưa `verified`, D02 chưa đạt) và cần `start(confirm_real=True)`. Thời gian chờ thật không chia `time_scale`.
+- `stm32` (profile A45): ghi/đọc hai mảng STM32 qua Modbus RTU FC03/06/16, 115200 8N1. Bản đồ theo firmware chọn bằng `hardware.cpu_map` (`CPU_MAPS` trong `src/common/stm32.py`): A45 = **CPUv1.1 bản đồ gom nhóm 2026-11-25** (khớp firmware `D:\01_Projects\2026_DT_Chinh\PM_STM32\CPUv1.1 For DK_QDT` đã sửa; slave 11; DO 40 word: MUX…MUX4 11–14, Power 15, Matrix0…Matrix4_1 21–28, CDT 29; DI 54 word: I_AC/I_DC/U_AC/MeasValid/Cnt_* 13–19, DIN 20, DataR 27–49, BoardErr/LoopCnt/ModeEcho/BootId 50–53; mảng 64). Bảng đầy đủ: `Yeu cau gia thu.md` mục 11. CPUv1.1 là bản đồ duy nhất và là mặc định; CPUv1.0 đã gỡ 2026-12-06 (profile ghi `CPUv1.0` hoặc `extra_write_registers` bị báo lỗi khi nạp). DO và DI **độc lập**. Địa chỉ zero-based = chỉ số mảng. Tra địa chỉ bằng `cpu_map.write_index()`/`read_index()` (`decode_stm32` và simulator giải mã theo tên).
+  - Mở COM thật ở chế độ Modbus RTU → `bench_connect(simulation=False)` (FC03, nhớ `BootId`) → `READY_REAL`. Bài đo cần mọi ánh xạ `verified` (`real_run_blockers()`) và `start(confirm_real=True)`. Không còn D02/D03, UART (chỉ còn cho chẩn đoán A45 v1 của adapter mock), trang Test Modbus. Thời gian chờ thật không chia `time_scale`.
   - PC chỉ nói chuyện với CPU: `Backend.check_cpu_slave()` từ chối mọi request stm32 tới slave khác `stm32_io.slave`; bo con chỉ điều khiển bằng thanh ghi CPU (`CpuMap.forwards` ghi CPU gửi tiếp tới bo nào).
-  - Trang Test Modbus (`src/ui/widgets/modbus_test.py`) gọi `Backend.tool_*`: hàng đợi ghi một giao dịch/lần, dùng chung `Stm32IoMap` (liên động, ngắt trước đóng sau, MUX < 32), lỗi → ảnh DO "chưa biết".
-  - Mỗi bài: FC03 → safe_state (Mode=1 trước) → chuẩn bị → ghi diff DO từng bước (vừa nhả vừa đóng rơ-le thì ngắt trước, chờ `break_ms`, rồi đóng) → chờ → ghi MUX (số kênh) → FC03 → giải mã → so dung sai → safe_state. Input `manual` hỏi người vận hành (`Backend.manual_request`/`submit_manual`, bỏ trống = giá trị chuẩn có nhãn "mặc định, chưa đo").
-  - Ánh xạ A45 là bảng phân bổ để đi dây (`docs/04_FIRMWARE_VA_PHAN_CUNG.md` mục 10): rơ-le nguồn RLPW là output `bit`, mọi chân XP1 (cả lệnh mức) đi qua 4 bo RLMatrix (`matrix_boards`, output `pin`). Bo ID 6 dùng `Matrix0/1`; bo ID 7–9 dùng `Matrix2_0…Matrix4_1` (index 31–36) là **đề xuất sửa firmware**, khai báo trong `extra_write_registers`. Không gán output vào `hmi_forced_bits`. Không có bo switch.
-  - Runner không bao giờ ghi DataO1/DataO2 (encoder tự xóa), DataO3, CDT/DataT, index 0 (`BENCH_WRITABLE` + thanh ghi mở rộng của profile).
+  - Nguồn giữ qua các bài: `stm32_io.hold_registers` (Power); bài `power: establish` (P01, P02) bật và giữ, `power: require` (P03–P24) BLOCKED nếu `Backend.power_ready` sai. `bench_prepare(keep_hold)`/`bench_finish(full)`: an toàn tín hiệu (giữ Power) hoặc toàn bộ. Ngắt nguồn (`_finish_is_full`, phase `shutdown`, `Backend.power_off`, `request_disconnect`, `shutdown`) khi hết lượt tự động, Dừng, bài nguồn FAIL, nút Ngắt nguồn, ngắt kết nối, đóng app. Tạm dừng và bài bằng tay giữ nguồn.
+  - Mỗi bài: FC03 → an toàn (toàn bộ, Mode=1 trước; hoặc an toàn tín hiệu giữ nguồn) → chuẩn bị → ghi diff DO từng bước (vừa nhả vừa đóng rơ-le thì ngắt trước, chờ `break_ms`, rồi đóng) → chờ → chọn kênh MUX (mỗi RLMUX một thanh ghi `mux_registers`, MUX khác về kênh 31) → FC03 → giải mã → so dung sai → an toàn. Input `module` (đồng hồ ngoài do CPU đọc) chờ bộ đếm `Cnt_*` tăng ≥ 2 và `settle_ms`, kiểm bit `MeasValid`. Mỗi lần đọc khi đo kiểm `BootId`, `ModeEcho` = 1 (KN-10). **PC chỉ làm việc với CPU: không xét `BoardErr`** (bo con do CPU quản lý, quyết định người dùng 2026-12-06); bài chạy được khi chỉ cắm CPU. Input `manual` hỏi người vận hành (bỏ trống = giá trị chuẩn có nhãn "mặc định, chưa đo").
+  - Ánh xạ A45 (`Yeu cau gia thu.md` mục 9): RLPW 9 rơ-le (`ac_36v` bits 0–2, `ac_22v` bits 3–5 — output `bit` với `bits`; +27 V bit 6, +15 V bit 10, −15 V bit 11; bit 7–9 trống), 13 chân XP1 qua 4 bo RLMatrix (`matrix_boards`, output `pin`), RLMUX 1 MUX1 → ADC3 (chân ±9 V), MUX2 → ADC4 (chân nhỏ), RLMUX 2 chọn pha cho module áp AC; dòng AC/DC và áp AC là input `module`. Toàn bộ `verified` theo quyết định người dùng 2026-11-25. Không gán output vào `hmi_forced_bits`.
+  - Runner không bao giờ ghi DataO1/DataO2 (encoder tự xóa), DataO3, CDT/DataT, index 0 (`bench_writable` của bản đồ).
   - ACK chỉ là biên nhận, không xác nhận đầu ra. Lỗi giữa chừng → ERROR, ảnh DO thành "chưa biết", không tự ghi lại.
   - Tín hiệu `unsupported` trong `stm32_io` làm bài BLOCKED trước khi gửi gì.
   - Simulator trả số đo theo kích thích đọc ngược từ DO đã ghi (`mock.json` `stm32_cases`), không theo mã bài.
@@ -55,19 +54,19 @@ conda run -n qt_env python -m tests.preview_main --state modbus     # trang Test
 - `mock`: khung A45 v1 cũ (mailbox, `wire_signals`, `cases` theo `test/step`). Chỉ còn cho `alternative_profile` trong `tests/test_bench.py`, là cấu hình thứ hai bắt buộc kiểm tra hồi quy khi sửa lõi.
 
 ## Hiện trạng cần nhớ
-- Bộ chạy bài chạy trên COM ảo và COM thật có cổng chặn; `production_ready=false`. Mọi mục trong `stm32_io` là `assumed` nên trên mạch thật hiện chỉ tự kiểm tra chạy được. Các điểm phải kiểm khi lên mạch thật nằm trong `PROGRESS.md`, mục "Cần kiểm khi lên phần cứng thật".
-- Chỉ đổi `status` thành `verified` sau khi đã đo kiểm thật. Không tự đổi giao thức/địa chỉ/baudrate, không tự điền dung sai để có PASS.
+- Phần mềm PC đã sửa theo `Yeu cau gia thu.md` (2026-11-25). Firmware `CPUv1.1 For DK_QDT` đã được người dùng nạp và giao tiếp được với PC (2026-12-06); chưa chạy bài trên mạch thật, bo con chưa đổi `SLAVE_ADDRESS`. Firmware CPU chưa đọc module đo thật: `MODULE_PLACEHOLDER 1` gán giá trị chuẩn theo bit `Power` → P01/P02 PASS không phải số đo thật. `production_ready=false`.
+- A45: `verified` toàn bộ theo quyết định người dùng. Giá thử khác: chỉ đổi `verified` sau khi đo kiểm thật. Không tự đổi giao thức/địa chỉ/baudrate, không tự điền dung sai để có PASS.
 - Tài liệu (mỗi nội dung chỉ ở một nơi; gốc repo chỉ có README/AGENTS/CLAUDE/PROGRESS):
   - `docs/README.md`: mục lục, quy ước đặt tên (`NN_TEN.md` theo thứ tự đọc; `nguon/` giữ nguyên; `bao_cao/YYYY-MM-DD_TEN.md`). Mỗi file dài có `## Mục lục` ở đầu, cập nhật khi đổi tiêu đề.
   - `01_KIEN_TRUC_PHAN_MEM.md`: tầng, khởi động, máy trạng thái, "muốn sửa X thì vào đâu" (cập nhật khi đổi tên/luồng hàm).
   - `02_GIAO_THUC_MODBUS.md`: hợp đồng Modbus PC ↔ CPU (khung, hai mảng, mã hóa, quy tắc giao dịch, CRC); phụ lục A là A45 v1 cũ.
   - `03_LUONG_MODBUS_TRONG_CODE.md`: hàm gửi/nhận, bộ chạy bài, COM ảo, log/debug, tùy biến khung, kiểm thử.
   - `04_FIRMWARE_VA_PHAN_CUNG.md`: firmware CPU/bo con (mục 1–8, 11), đề xuất sửa firmware (mục 9), bảng đi dây A45 (mục 10).
-  - `05_VAN_HANH_GIAO_DIEN.md`: thanh kết nối, bảng thanh ghi, trang Test Modbus, điều kiện chạy mạch thật.
+  - `05_VAN_HANH_GIAO_DIEN.md`: thanh kết nối, bảng thanh ghi, nguồn giữ, điều kiện chạy mạch thật.
   - `06_CAU_HINH_PROFILE.md`: schema.
   - `07_CHUYEN_GIA_THU_MOI.md`: quy trình chuyển giá thử; người dùng muốn tài liệu này được bổ sung dần mỗi khi profile/adapter/tiêu chí thay đổi.
-  - Mã nguồn firmware (chỉ đọc, ngoài repo): `D:\project\2026_DT_Chinh\ref\ref_AHung\A34_Phao37\Program\` → `CPUv1.0`, `CPUv1.1 For DK_QDT` (đang dùng), `RLMatrixv1.0`, `RLMUXv1.0`, `RLPWv1.0`.
-  - Tài liệu nguồn giữ nguyên nội dung: `docs/nguon/PHAN_TICH_GIAO_THUC_VA_LUONG_CODE.md` (firmware CPUv1.0 của giá thử cũ, để tham khảo) và `docs/nguon/BAI_KIEM_TRA_1101K.md` (24 bài đo thật).
+  - Mã nguồn firmware (ngoài repo): `D:\01_Projects\2026_DT_Chinh\PM_STM32\` → `CPUv1.1 For DK_QDT` (đã sửa theo bản đồ gom nhóm 2026-11-25, khôi phục từ backup 2026-12-06; CPUv1.0 không dùng nữa), `RLMatrixv1.0`, `RLMUXv1.0`, `RLPWv1.0` (bo con chỉ đổi `SLAVE_ADDRESS`). Bản cũ tham khảo: `D:\project\2026_DT_Chinh\ref\ref_AHung\A34_Phao37\Program\`.
+  - `Yeu cau gia thu.md` (gốc repo): yêu cầu phần mềm do người dùng hoàn thiện, bản đồ thanh ghi CPU (mục 11); căn cứ để sửa phần mềm. Tài liệu nguồn giữ nguyên nội dung: `docs/nguon/BAI_KIEM_TRA_1101K.md` (24 bài đo thật).
 - Style Qt Widgets: `assets/styles/common.qss` nạp ở cấp `QApplication` qua `src/common/styles.py`; QSS trang chỉ ghi đè phần riêng, chọn bằng `objectName`/dynamic property.
 
 

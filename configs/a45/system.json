@@ -89,7 +89,7 @@
     },
     {
       "id": "dc_current",
-      "label": "Dòng DC",
+      "label": "Dòng DC (nguồn +27 V)",
       "group": "Nguồn",
       "unit": "A",
       "kind": "number",
@@ -485,7 +485,7 @@
     },
     {
       "id": "ac_36v",
-      "label": "Lệnh nguồn AC 3 pha ~36 V / 1000 Hz",
+      "label": "Lệnh nguồn AC 3 pha ~36 V / 1000 Hz (3 rơ-le)",
       "group": "Lệnh nguồn",
       "unit": "",
       "kind": "boolean",
@@ -506,7 +506,7 @@
     },
     {
       "id": "ac_22v",
-      "label": "Lệnh nguồn AC 3 pha ~22 V / 1000 Hz",
+      "label": "Lệnh nguồn AC 3 pha ~22 V / 1000 Hz (3 rơ-le)",
       "group": "Lệnh nguồn",
       "unit": "",
       "kind": "boolean",
@@ -589,125 +589,8 @@
       }
     },
     {
-      "id": "dc_12v_pos",
-      "label": "Lệnh nguồn DC +12 V",
-      "group": "Lệnh nguồn",
-      "unit": "",
-      "kind": "boolean",
-      "source": "derived",
-      "decimals": 0,
-      "stale_ms": 1000,
-      "chart": false,
-      "states": {
-        "0": {
-          "label": "TẮT",
-          "color": "#8194a7"
-        },
-        "1": {
-          "label": "BẬT",
-          "color": "#26ed86"
-        }
-      }
-    },
-    {
-      "id": "dc_12v_neg",
-      "label": "Lệnh nguồn DC −12 V",
-      "group": "Lệnh nguồn",
-      "unit": "",
-      "kind": "boolean",
-      "source": "derived",
-      "decimals": 0,
-      "stale_ms": 1000,
-      "chart": false,
-      "states": {
-        "0": {
-          "label": "TẮT",
-          "color": "#8194a7"
-        },
-        "1": {
-          "label": "BẬT",
-          "color": "#26ed86"
-        }
-      }
-    },
-    {
-      "id": "dc_5v_pos",
-      "label": "Lệnh nguồn DC +5 V",
-      "group": "Lệnh nguồn",
-      "unit": "",
-      "kind": "boolean",
-      "source": "derived",
-      "decimals": 0,
-      "stale_ms": 1000,
-      "chart": false,
-      "states": {
-        "0": {
-          "label": "TẮT",
-          "color": "#8194a7"
-        },
-        "1": {
-          "label": "BẬT",
-          "color": "#26ed86"
-        }
-      }
-    },
-    {
-      "id": "dc_5v_neg",
-      "label": "Lệnh nguồn DC −5 V",
-      "group": "Lệnh nguồn",
-      "unit": "",
-      "kind": "boolean",
-      "source": "derived",
-      "decimals": 0,
-      "stale_ms": 1000,
-      "chart": false,
-      "states": {
-        "0": {
-          "label": "TẮT",
-          "color": "#8194a7"
-        },
-        "1": {
-          "label": "BẬT",
-          "color": "#26ed86"
-        }
-      }
-    },
-    {
       "id": "diag_link",
       "label": "Truyền thông CPU",
-      "group": "Tự kiểm tra giá thử",
-      "unit": "",
-      "kind": "boolean",
-      "source": "confirmed",
-      "decimals": 2,
-      "stale_ms": 1000,
-      "chart": false,
-      "states": {
-        "0": {
-          "label": "TẮT",
-          "color": "#8194a7"
-        },
-        "1": {
-          "label": "BẬT",
-          "color": "#26ed86"
-        }
-      }
-    },
-    {
-      "id": "diag_loop",
-      "label": "Chu kỳ vòng lặp CPU",
-      "group": "Tự kiểm tra giá thử",
-      "unit": "ms",
-      "kind": "number",
-      "source": "measured",
-      "decimals": 1,
-      "stale_ms": 3000,
-      "chart": false,
-      "states": {}
-    },
-    {
-      "id": "diag_adc",
-      "label": "Thu mẫu ADC (chưa định nghĩa)",
       "group": "Tự kiểm tra giá thử",
       "unit": "",
       "kind": "boolean",
@@ -749,67 +632,6 @@
           "checks": [
             {
               "signal": "diag_link",
-              "nominal": 1,
-              "tolerance": 0,
-              "unit": ""
-            }
-          ],
-          "issues": []
-        }
-      ]
-    },
-    {
-      "id": "D02",
-      "name": "Chu kỳ vòng lặp CPU",
-      "group": "Tự kiểm tra giá thử · cơ bản",
-      "source": "Tự kiểm tra cơ bản theo yêu cầu người dùng (BT-13, 2026-11-18); chỉ kiểm giá thử, chưa cần khối.",
-      "dependencies": [],
-      "independence": "mock_only",
-      "preparation": "none",
-      "cleanup": "safe_state",
-      "issues": [],
-      "steps": [
-        {
-          "id": "S01",
-          "title": "Đọc FC03 liên tục 2 s, ước lượng chu kỳ từ lúc ADC đổi giá trị",
-          "capability": "diagnose",
-          "actions": [],
-          "wait_ms": 250,
-          "timing_basis": "Đo theo thời gian thực, không theo hệ số mô phỏng.",
-          "checks": [
-            {
-              "signal": "diag_loop",
-              "nominal": 37.5,
-              "tolerance": 37.5,
-              "unit": "ms",
-              "basis": "Ngưỡng suy ra từ cấu hình, không phải dung sai tự đặt: chu kỳ ≤ di_update_ms/2 (150/2 = 75 ms) để DI phản ánh lệnh trong thời gian bộ chạy bài chờ. Đổi di_update_ms thì đổi ngưỡng này."
-            }
-          ],
-          "issues": []
-        }
-      ]
-    },
-    {
-      "id": "D03",
-      "name": "Thu mẫu ADC (chưa định nghĩa)",
-      "group": "Tự kiểm tra giá thử · cơ bản",
-      "source": "Tự kiểm tra cơ bản theo yêu cầu người dùng (BT-13, 2026-11-18); chỉ kiểm giá thử, chưa cần khối.",
-      "dependencies": [],
-      "independence": "mock_only",
-      "preparation": "none",
-      "cleanup": "safe_state",
-      "issues": [],
-      "steps": [
-        {
-          "id": "S01",
-          "title": "Thu mẫu",
-          "capability": "diagnose",
-          "actions": [],
-          "wait_ms": 250,
-          "timing_basis": "demo",
-          "checks": [
-            {
-              "signal": "diag_adc",
               "nominal": 1,
               "tolerance": 0,
               "unit": ""

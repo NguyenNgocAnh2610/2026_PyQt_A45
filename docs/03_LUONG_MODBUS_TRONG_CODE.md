@@ -5,7 +5,7 @@ Một lệnh Modbus tới STM32 được gửi bởi hàm nào, phản hồi đ�
 - Cấu trúc byte của khung, bản đồ thanh ghi, quy tắc giao dịch: [02 Giao thức](02_GIAO_THUC_MODBUS.md).
 - Tổng quan các tầng, máy trạng thái chạy bài: [01 Kiến trúc](01_KIEN_TRUC_PHAN_MEM.md).
 
-Số dòng (ví dụ `device.py:136`) đúng tại 2026-11-19; khi mã thay đổi, tìm theo tên hàm.
+Số dòng (ví dụ `device.py:136`) đúng tại 2026-11-19 và đã lệch sau các đợt sửa; tìm theo tên hàm. Ví dụ khung và kết quả in ra là của profile A45 (CPUv1.1, slave 11, đọc 53 word), cập nhật 2026-12-06.
 
 ## Mục lục
 
@@ -43,7 +43,7 @@ Số dòng (ví dụ `device.py:136`) đúng tại 2026-11-19; khi mã thay đ�
 
 | Lớp (file) | Vai trò trong một giao dịch |
 |---|---|
-| `Backend` (`backend.py`) | Người khởi tạo yêu cầu: đọc chẩn đoán, công cụ Test Modbus, bộ chạy bài. Kiểm quyền (`check_cpu_slave`, bận/rảnh). Nhận kết quả cuối, cập nhật trạng thái hiển thị. |
+| `Backend` (`backend.py`) | Người khởi tạo yêu cầu: đọc/ghi chẩn đoán (hộp thoại Hai mảng STM32), bộ chạy bài. Kiểm quyền (`check_cpu_slave`, bận/rảnh). Nhận kết quả cuối, cập nhật trạng thái hiển thị. |
 | `Device` (`device.py`) | Bộ tuần tự: **một giao dịch tại một thời điểm**. Gắn nhãn chủ `owner='diag'` hoặc `'bench'` cho mỗi giao dịch. Chạy chuỗi thao tác của bộ chạy bài (`_bench_step`). |
 | `Stm32IoMap` (`protocol.py`) | Dịch "đặt tín hiệu X = giá trị" thành word thanh ghi, tách thành các lệnh ghi liên tiếp, giải mã word đọc được thành giá trị vật lý. Không I/O. |
 | `SerialConnection` (`communication.py`) | Sở hữu cổng: gửi FC03/06/16 qua client Qt, kiểm tra phản hồi, timeout, đóng cổng khi lỗi mơ hồ. Phát `frame_logged`. |
@@ -52,12 +52,11 @@ Số dòng (ví dụ `device.py:136`) đúng tại 2026-11-19; khi mã thay đ�
 
 ## 2. Đường truyền (TX): từ nút bấm tới dây RS485
 
-Có ba nơi khởi tạo giao dịch. Cả ba đều hội tụ ở **`Device._request_stm32()`**:
+Có hai nơi khởi tạo giao dịch. Cả hai đều hội tụ ở **`Device._request_stm32()`**:
 
 ```mermaid
 flowchart TD
     A1["Bảng thanh ghi / tự đọc<br/>Backend.request_stm32()"] --> D1["Device.read_stm32() / write_stm32()"]
-    A2["Trang Test Modbus<br/>Backend.tool_set() / tool_set_word() / tool_take_control()…<br/>→ _tool_start() → _tool_next()"] --> D1
     A3["Bộ chạy bài<br/>Backend._issue_stm32() / _measure_stm32()<br/>→ Device.bench_prepare/apply/measure/finish<br/>→ _bench_begin() → _bench_step()"] --> R
     D1 --> R["Device._request_stm32(operation, slave, simulation, address, values, owner)<br/>device.py:136"]
     R -->|"simulation=False"| S1["serial_connection.read_registers() / write_registers()"]
@@ -70,7 +69,7 @@ flowchart TD
 
 ```python
 def _request_stm32(self, operation, slave, simulation, address=1, values=None, owner='diag'):
-    count = self.cpu_map.read_count - 1          # A45 / CPUv1.1: 42 word (DI 1–42)
+    count = self.cpu_map.read_count - 1          # CPUv1.1: 53 word (DI 1–53)
     if self._stm32_request is not None:
         raise ValueError('Đang chờ giao dịch STM32.')   # chỉ 1 giao dịch đang bay
     link = self.virtual_connection if simulation else self.serial_connection
@@ -122,7 +121,7 @@ sequenceDiagram
         B->>B: _bench_completed(): phase → *_confirm hoặc lưu samples
     else owner == 'diag'
         D-->>B: stm32_completed(op, result, error)
-        B->>B: _stm32_completed(): cập nhật backend.stm32 / tool, gửi lệnh công cụ tiếp
+        B->>B: _stm32_completed(): cập nhật backend.stm32
     end
 ```
 
@@ -164,18 +163,17 @@ Hàm được nối vào **cả hai cổng** trong `Device.__init__`, với tham
 - **Lỗi** → `_forget_write()` xóa các địa chỉ vừa ghi khỏi `bench_image` (không biết CPU đã nhận chưa), rồi `_bench_fail()` → `bench_completed(op, token, None, error)`.
 - **Ghi OK** → `_last_write_ack = time.monotonic()` (mốc cho thời gian chờ `after_ack`), cập nhật `bench_image`, lưu vào `seq['writes']`.
 - **Đọc OK** → `words = [0] + values` (chèn index 0 cho khớp chỉ số mảng firmware), rồi:
-  - Đang đo chu kỳ (D02, `pending_probe`): so ADC0–4 với lần trước, ghi thời điểm đổi.
-  - Đọc đo thường: `seq['values'][sid] = io_map.decode(words, sid)` cho từng tín hiệu trong nhóm MUX.
+  - Mọi lần đọc: `_check_status()` kiểm `BootId` không đổi, `ModeEcho = 1` (sai → ERROR). Không xét `BoardErr`: PC chỉ làm việc với CPU, bo con do CPU quản lý (2026-12-06).
+  - Đọc đo thường (`'values'`): `seq['values'][sid] = io_map.decode(words, sid)` cho từng tín hiệu trong nhóm MUX.
+  - Đọc mốc (`'base'`) rồi thăm dò (`'module'`): nhớ bộ đếm `Cnt_*`, đọc lại tới khi bộ đếm tăng ≥ 2 và qua `settle_ms`, kiểm bit `MeasValid`, rồi mới giải mã số đo module.
   - Phát `stm32_snapshot` để bảng thanh ghi hiển thị mảng DI vừa đọc.
 - Cuối cùng gọi `_bench_step()` để chạy thao tác tiếp theo.
 
-### `Backend._stm32_completed()` (`backend.py:667`): nhận ở đường chẩn đoán / công cụ
+### `Backend._stm32_completed()` (`backend.py:667`): nhận ở đường chẩn đoán
 
 - Đọc OK → kiểm đủ `read_count - 1` word, `decode_stm32()`, ghi vào `backend.stm32.mod_buf_to_read`, `read_valid = True`.
 - Ghi OK → `backend.stm32.last_ack = result`.
 - Lỗi → `backend.stm32.invalidate()`.
-- Lệnh này thuộc công cụ Test Modbus → `_tool_completed()`: cập nhật `tool['image']`, rồi `_tool_next()` gửi lệnh kế. Gặp lỗi thì xóa hàng đợi, `tool['image'] = None` (trạng thái chưa biết).
-- Có lệnh công cụ đang xếp sau một lần tự đọc nền → `_tool_next()`.
 
 ## 4. Bộ chạy bài: trình tự giao dịch và quy tắc
 
@@ -187,13 +185,13 @@ sequenceDiagram
     participant STM32 as STM32 (hoặc Stm32Simulator)
 
     Note over Runner,STM32: 1. Kết nối mô phỏng: mở COM ảo (bench_connect)
-    Runner->>STM32: FC03 (đọc DI 1..N, A45: 42 word; không ghi gì)
+    Runner->>STM32: FC03 (đọc DI 1..53; không ghi gì)
     STM32-->>Runner: N word hợp lệ -> Xác nhận "Sẵn sàng"
 
     Note over Runner,STM32: 2. Chuẩn bị bài đo (bench_prepare)
     Runner->>STM32: FC03 (Kiểm tra liên lạc đầu bài)
     STM32-->>Runner: N word
-    Runner->>STM32: FC06/FC16: Ghi safe_state đầy đủ (Mode=1, Plan=2 trước; mọi nguồn/SW/MUX/DAC tắt)
+    Runner->>STM32: FC06/FC16: Ghi safe_state (Mode=1, Plan=2 trước; matrix/MUX/DAC về an toàn; Power giữ nguyên nếu giữ nguồn)
     STM32-->>Runner: ACK
     Runner->>STM32: FC06/FC16: Ghi trình tự chuẩn bị (prepare actions)
     STM32-->>Runner: ACK
@@ -206,7 +204,7 @@ sequenceDiagram
     STM32-->>Runner: ACK
     Note right of Runner: Chờ ổn định tín hiệu (wait_ms; ×N chỉ trong mô phỏng)
     loop Cho mỗi nhóm kênh MUX cần đo (bench_measure)
-        Runner->>STM32: FC06: Ghi MUX (địa chỉ 11) = số kênh (byte thấp MUX1, byte cao MUX2)
+        Runner->>STM32: FC06: Ghi MUX của bo cần đo (MUX…MUX4, DO 11–14) = số kênh (byte thấp MUX1, byte cao MUX2); MUX khác về kênh 31
         STM32-->>Runner: ACK
         Note right of Runner: Chờ đủ di_update_ms + mux_settle_ms kể từ ACK ghi cuối
         Runner->>STM32: FC03: Đọc DI 1..N
@@ -233,18 +231,18 @@ measure          → mỗi nhóm tín hiệu đo: ghi MUX = số kênh → chờ
 finish           → cleanup → safe_state (dừng tay cũng đi qua bước này)
 ```
 
-- **Ánh xạ `Stm32IoMap`** đọc từ `hardware.json` → `stm32_io`. Ý nghĩa các kiểu output (`bit`, `pin`) và input (`adc`, `link`, `manual`, `loop_probe`): [06 Cấu hình](06_CAU_HINH_PROFILE.md#stm32_io); bảng bit A45: [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 10; thao tác trong code: mục 5.
+- **Ánh xạ `Stm32IoMap`** đọc từ `hardware.json` → `stm32_io`. Ý nghĩa các kiểu output (`bit`, `pin`) và input (`adc`, `module`, `link`, `manual`): [06 Cấu hình](06_CAU_HINH_PROFILE.md#stm32_io); phân bổ A45: [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 10; thao tác trong code: mục 5.
 - **Ngắt trước đóng sau** (`break_ms`): khi một bước vừa nhả vừa đóng rơ-le (đổi +3 V → −3 V trên một chân, AC 36 V → 22 V), bộ chạy bài ghi phần nhả trước, chờ `break_ms` kể từ ACK để vòng lặp CPU đã thực thi, rồi mới ghi phần đóng. **Liên động** `interlocks` (ví dụ `ac_36v` / `ac_22v`) bị từ chối ngay khi tính ảnh DO.
-- **Giới hạn vùng ghi**: Bộ chạy bài chỉ được phép ghi các thanh ghi `bench_writable` của bản đồ CPU (`Mode`, `Plan`, `Block`, `Cabinet`, `Status`, `DisplayOut`, `DAC_val`, `DOUT`, `SW01`, `SW02`, `MUX`, `Power`, `DataO4`, `DataO5`; CPUv1.1 thêm `Matrix0`/`Matrix1`) cộng các thanh ghi **đề xuất sửa firmware** mà profile khai báo trong `extra_write_registers` (A45: `Matrix2_0…Matrix4_1`, index 31–36). **Không bao giờ** tự ghi `DataO1`/`DataO2` (encoder tự xóa), `DataO3` (SSI), `CDT`, `DataT…` hoặc index `0`. Bit mà firmware tự bật ở chế độ HMI (`hmi_forced_bits`) không được gán cho output nào.
+- **Giới hạn vùng ghi**: Bộ chạy bài chỉ được phép ghi các thanh ghi `bench_writable` của bản đồ CPU (`Mode`, `Plan`, `Block`, `Cabinet`, `Status`, `DisplayOut`, `DAC_val`, `DOUT`, `SW01`, `SW02`, `MUX`…`MUX4`, `Power`, `DataO4`, `DataO5`, `Matrix0`…`Matrix4_1`; [02 Giao thức](02_GIAO_THUC_MODBUS.md) mục 3.1). **Không bao giờ** tự ghi `DataO1`/`DataO2` (encoder tự xóa), `DataO3` (SSI), `CDT`, `DataT…` hoặc index `0`. Bit mà firmware tự bật ở chế độ HMI (`hmi_forced_bits`) không được gán cho output nào.
 - **Lưu vết và đánh giá**: Biên nhận ACK được lưu vào `attempt.transactions` với ghi chú *"chưa xác nhận đầu ra vật lý"*. Kết luận `PASS`/`FAIL` chỉ đến từ số đo `FC03` hợp lệ sau thời gian chờ ổn định, hoặc số người vận hành nhập. Check có `absolute: true` so `|giá trị|` với `nominal ± tolerance`.
 - **Xử lý lỗi giữa chừng**: Lỗi hoặc timeout ở bất kỳ bước nào → bài đo nhận trạng thái `ERROR`; các thanh ghi đang ghi trong `bench_image` coi là **chưa biết**; không tự gửi lại, không tự ghi `safe_state` đè lên sau khi kênh truyền đã lỗi.
 - **Bài nguồn hỏng thì dừng lượt** (`stop_on_fail` ở P01/P02): bài FAIL → cleanup về `safe_state` như thường, rồi bỏ các bài còn lại (dòng sai thường là chập/hỏng).
 - **Ràng buộc 1 kênh DAC**: hai chân cần hai mức khác nhau trên cùng `DAC_val` bị từ chối ngay.
 - **Mục `unsupported`** (một bo matrix, một input…) → bài kiểm tra chuyển sang `BLOCKED` trước khi gửi bất kỳ lệnh nào xuống STM32.
 - **Tạm dừng (`Pause`)**: Chuỗi giao dịch đang chạy được thay bằng `finish` (giao dịch đang ở trên đường dây vẫn hoàn tất trước) → đưa đầu ra về `safe_state`; lần thử hiện tại ghi nhận `PAUSED`; khi bấm **Tiếp tục**, bài đó chạy lại từ bước `prepare`. Trong lúc đang tạm dừng không gửi gì xuống MCU. Tạm dừng/dừng khi đang chờ nhập tay thì hộp thoại đóng, câu trả lời muộn bị bỏ qua.
-- `CPUv1.0` không có cờ sẵn sàng/bảo vệ riêng: trên giao diện, `"Sẵn sàng"` = phản hồi `FC03` hợp lệ; `"Bảo vệ"` hiển thị `"Chưa biết"`.
-- **Thời gian chờ DI** (`stm32_io.di_update_ms`, giả định 150 ms): ACK chỉ cho biết MCU đã chép lệnh vào mảng. Số đo chỉ phản ánh lệnh mới sau tối đa ~2 vòng lặp CPU ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 2). Đo chu kỳ vòng lặp trên mạch thật bằng bài tự kiểm tra **D02** rồi chỉnh.
-- **Chạy trên mạch thật**: cùng đường code (`Device` → `SerialConnection`), chỉ khác client Modbus. Điều kiện mở (tự kiểm tra ngay; bài đo cần `verified` + D02 + xác nhận): [05 Vận hành](05_VAN_HANH_GIAO_DIEN.md) mục 3.
+- CPU không có cờ sẵn sàng/bảo vệ của khối: trên giao diện, `"Sẵn sàng"` = phản hồi `FC03` hợp lệ; `"Bảo vệ"` hiển thị `"Chưa biết"`. Khối trạng thái `BoardErr`/`ModeEcho`/`BootId` được kiểm ở mỗi lần đọc của bộ chạy bài.
+- **Thời gian chờ DI** (`stm32_io.di_update_ms`, A45: 300 ms): ACK chỉ cho biết MCU đã chép lệnh vào mảng. Số đo chỉ phản ánh lệnh mới sau tối đa ~2 vòng lặp CPU ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 2). Đo chu kỳ vòng lặp trên mạch thật bằng `LoopCnt` rồi chỉnh.
+- **Chạy trên mạch thật**: cùng đường code (`Device` → `SerialConnection`), chỉ khác client Modbus. Điều kiện mở (tự kiểm tra D01 ngay; bài đo cần `verified` + xác nhận): [05 Vận hành](05_VAN_HANH_GIAO_DIEN.md) mục 3.
 
 ## 5. Bộ tuần tự của bộ chạy bài: các loại thao tác
 
@@ -254,11 +252,12 @@ finish           → cleanup → safe_state (dừng tay cũng đi qua bước n�
 |---|---|---|
 | `('read', [sid…])` | FC03 cả mảng DI, rồi giải mã các tín hiệu trong danh sách | `bench_connect`, `bench_prepare`, `bench_measure` |
 | `('image', ảnh_đích, full)` | Đưa DO tới `ảnh_đích`. Khi chạy, nó **nở ra** thành các `write` (và `after_ack` nếu phải ngắt trước rồi mới đóng). `full=True`: không biết trạng thái cũ, ghi lại mọi thanh ghi. | `bench_prepare`, `bench_apply`, `bench_finish` |
-| `('mux', word)` | Đổi riêng thanh ghi MUX (nở thành `image`) | `bench_measure` |
+| `('mux', thanh_ghi, word)` | Chọn kênh trên một RLMUX, các MUX khác về kênh nghỉ (`Stm32IoMap.mux_select`, nở thành `image`) | `bench_measure` |
 | `('write', address, words)` | Một giao dịch FC06/FC16 | sinh ra từ `image` |
 | `('after_ack', ms)` | Chờ tới khi đã qua `ms` kể từ ACK ghi cuối | `image` (giữa hai pha), `bench_measure` (`di_update_ms + mux_settle_ms`) |
 | `('wait', ms)` | Chờ cố định | dự phòng |
-| `('probe', sid)` | D02: đọc FC03 liên tục trong `duration_ms` để ước lượng chu kỳ CPU | `bench_measure` |
+| `('read', [sid…], 'base')` | FC03 lấy mốc bộ đếm `Cnt_*` trước khi đo module | `bench_measure` |
+| `('module', [sid…], settle_ms)` | Đọc FC03 lặp lại tới khi bộ đếm tăng ≥ 2 và qua `settle_ms` (quá `settle_ms` + 3 s → ERROR) | `bench_measure` |
 
 Cách một `image` nở ra (trong `_bench_step`):
 
@@ -276,26 +275,26 @@ for index, image in enumerate(io.phases(previous, target)):   # [ảnh_nhả, �
 
 ## 6. Ví dụ trọn vẹn: một bước đo
 
-Ví dụ dùng đúng profile A45 hiện tại: một bước có action `{"signal": "dc_27v", "value": 1}` (rơ-le +27 V = `Power` bit 2, DO index 12), rồi đo `xp1_50` (MUX1 kênh 8 → `ADC3_val`, hệ số 0,01).
+Ví dụ dùng đúng profile A45 hiện tại: một bước có action `{"signal": "dc_27v", "value": 1}` (rơ-le +27 V = `Power` bit 6, DO index 15), rồi đo `xp1_50` (RLMUX 1, MUX1 kênh 4 → `ADC3_val`, hệ số 0,01).
 
 ```
 Backend._issue('apply') → _issue_stm32('apply'):
   Device.bench_apply(token, actions)                         device.py:195
-    io.apply(bench_image, actions)  → ảnh đích: {…, 12: 0x0004, …}
+    io.apply(bench_image, actions)  → ảnh đích: {…, 15: 0x0040, …}
     deque = [('image', đích, False)]
-  _bench_step → nở: [('write', 12, [4])]   (io.writes chỉ lấy word đổi; 1 word → FC06; 1 pha vì chỉ đóng)
-    _request_stm32('write', 11, sim, 12, [4], owner='bench')
-      SerialConnection.write_registers → TX 0B 06 00 0C 00 04 CRC
-      … RX 0B 06 00 0C 00 04 CRC (echo) → _write_done → write_finished
-    _stm32_received → _bench_result: bench_image[12] = 4, _last_write_ack = now → _bench_step
+  _bench_step → nở: [('write', 15, [64])]  (io.writes chỉ lấy word đổi; 1 word → FC06; 1 pha vì chỉ đóng)
+    _request_stm32('write', 11, sim, 15, [64], owner='bench')
+      SerialConnection.write_registers → TX 0B 06 00 0F 00 40 CRC
+      … RX 0B 06 00 0F 00 40 CRC (echo) → _write_done → write_finished
+    _stm32_received → _bench_result: bench_image[15] = 64, _last_write_ack = now → _bench_step
   hết thao tác → bench_completed('apply', token, {...}, '')
 Backend._bench_completed → phase 'apply_confirm', confirmed = token
 _tick → settling (chờ wait_ms của bước) → sampling → _measure_stm32()
   Device.bench_measure(token2, ['xp1_50'])                   device.py:202
-    io.groups → [(0x1F08, ['xp1_50'])]   (byte thấp = kênh 8 của MUX1, byte cao = 31 = MUX2 nghỉ)
-    deque = [('mux', 0x1F08), ('after_ack', di_update_ms + mux_settle_ms), ('read', ['xp1_50'])]
-  _bench_step: mux → image → write DO 11 = 0x1F08 (FC06) → ACK
-               after_ack → QTimer chờ → read → FC03 42 word
+    io.groups → [(('MUX', 0x1F04), ['xp1_50'])]   (byte thấp = kênh 4 của MUX1, byte cao = 31 = MUX2 nghỉ)
+    deque = [('mux', 'MUX', 0x1F04), ('after_ack', di_update_ms + mux_settle_ms), ('read', ['xp1_50'])]
+  _bench_step: mux → image → write DO 11 = 0x1F04 (FC06) → ACK
+               after_ack → QTimer chờ → read → FC03 53 word → _check_status
   _bench_result: words = [0] + values
                  values['xp1_50'] = io.decode(words, 'xp1_50') = int16(words[ADC3_val]) × 0.01
   bench_completed('measure') → Backend._store_bench_samples → samples['xp1_50'] = Sample(…)
@@ -323,18 +322,20 @@ SerialConnection.read_registers/write_registers
 
 - **Cùng một đường code**: chế độ mô phỏng dùng một `SerialConnection` thứ hai, giống hệt của COM thật, chỉ thay client Qt bằng `VirtualRtuClient`. Mọi kiểm tra phía PC (slave/địa chỉ/số lượng, ACK FC06/FC16 qua `rawResult()`, exception, timeout → đóng COM) đều chạy như khi nối mạch.
 - **Khung byte thật**: ADU `slave + PDU + CRC16`, tính theo thời gian truyền 115200 baud (10 bit/ký tự, T3.5, 1 ms `eMBPoll`). Phản hồi được tách lại như client Qt: sai CRC/slave/FC thì bỏ, chờ timeout.
-- **`Stm32RtuSlave`** xử lý khung như FreeModbus của CPUv1.0:
+- **`Stm32RtuSlave`** xử lý khung như FreeModbus của CPU:
   - sai CRC, khác slave ID hoặc broadcast: im lặng;
   - FC03 đọc `mod_buf_to_read`; FC06/FC16 ghi `mod_buf_to_write` (ghi được cả index 0);
   - exception 03 khi sai số lượng/độ dài; 01 với FC khác.
-  - **Khác firmware có chủ đích**: COM ảo trả exception 02 khi vượt mảng của bản đồ (CPUv1.0: 30 DI / 29 DO; CPUv1.1: 43 DI / 31 DO; cộng các thanh ghi `extra_write_registers` profile đề xuất), còn firmware thật chấp nhận tới 128 thanh ghi và đọc/ghi tràn RAM ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 6). Mục đích là bắt lỗi phía PC.
+  - **Khác firmware có chủ đích**: COM ảo trả exception 02 khi vượt bản đồ (54 DI / 40 DO), còn firmware thật nhận tới index 63 (mảng 64 word, phần dư không dùng; [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 6). Mục đích là bắt lỗi phía PC.
   - FC17 không mô phỏng vì PC không dùng.
-- **Vòng lặp chính CPU** (`mock.json` → `stm32_timing.loop_ms`, đang giả định 50 ms; CPUv1.1 trên A45 ước tính ≈ 360–380 ms, [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 2):
+- **Vòng lặp chính CPU** (`mock.json` → `stm32_timing.loop_ms`, đang giả định 50 ms; mạch A45 ước tính ≈ 60–70 ms, [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 2):
   - lệnh ghi được ACK ngay, nhưng chỉ có hiệu lực ở đầu vòng lặp kế tiếp;
   - FC03 trả bản DI chép ở vòng lặp đã chạy xong gần nhất;
   - đọc quá sớm sau khi đổi MUX hoặc kích thích sẽ nhận kênh cũ và bài FAIL, giống mạch thật.
 - Hai vùng nhớ độc lập; `Mode` ở DI luôn 0; `DataO1`/`DataO2` tự xóa khi `Mode = 1` (như firmware).
-- `MUX` không chọn kênh đo nào (ví dụ kênh an toàn 31): các thanh ghi đo trả giá trị cố định (phục vụ màn hình chẩn đoán). `ADC2` có nhiễu 1 LSB đổi theo từng vòng lặp để bài D02 đo được chu kỳ.
+- Khối trạng thái: `LoopCnt` tăng theo vòng lặp (hoặc theo lần đọc khi `loop_ms = 0`), `ModeEcho` = `Mode` đang thực thi, `BootId` ngẫu nhiên mỗi lần tạo simulator; test đặt `board_error`, `module_valid`, `module_stalled` để giả lập bo vắng / module lỗi.
+- Module đo: bộ đếm `Cnt_*` tăng mỗi vòng, `MeasValid` bật; số đo lấy từ `stm32_cases` như ADC.
+- `MUX` không chọn kênh đo nào (ví dụ kênh an toàn 31): các thanh ghi đo trả giá trị cố định (phục vụ màn hình chẩn đoán).
 - Khi bộ chạy bài chọn kênh `MUX`:
   - ADC trả phản hồi demo từ `mock.json` → `stm32_cases`, dựa trên **kích thích đọc ngược từ ảnh DO đang thực thi** (`Stm32IoMap.inverse()`);
   - `Mode ≠ 1` thì coi như không có kích thích;
@@ -348,7 +349,7 @@ SerialConnection.read_registers/write_registers
   - `fail`: lệch một số đo.
 
   `stale`/`protection` không áp dụng.
-- **Không mô phỏng**: tín hiệu điện, các khung trên USART1 tới bo con và lỗi bo con, HMI mode, jitter vòng lặp, dạng sóng encoder, race xóa `RevData`.
+- **Không mô phỏng**: tín hiệu điện, các khung trên USART1 tới bo con (lỗi bo con chỉ giả lập qua `BoardErr`), HMI mode, jitter vòng lặp, dạng sóng encoder, race xóa `RevData`.
 
 ## 8. Mã hóa / giải mã: các hàm thuần trong `protocol.py`
 
@@ -374,20 +375,18 @@ Các hàm này không có I/O nên test được độc lập. Muốn hiểu m�
 |---|---|---|
 | `TRANSACTION_TIMEOUT_MS = 1000` | `common/testing.py` | Timeout Qt cho COM ảo; COM thật lấy `timeout_ms` trong Chi tiết kết nối |
 | `timeout_ms + 1000` | `SerialConnection.deadline` | Chốt chặn nếu Qt không báo xong |
-| `OPERATION_TIMEOUT_MS = 2500` (+0,5 s/giao dịch) | `Backend.deadline` | Hạn của mỗi chuỗi trong máy trạng thái |
+| `OPERATION_TIMEOUT_MS = 2500` + `Device._plan_seconds()` | `Backend.deadline` | Hạn của mỗi chuỗi trong máy trạng thái: 0,5 s/giao dịch (`TRANSACTION_BUDGET_S`) + các lần chờ đã lên kế hoạch (`di_update_ms`, `mux_settle_ms`, `break_ms`, `settle_ms` + `MODULE_TIMEOUT_MS` của module), nên tăng thời gian chờ trong `hardware.json` không làm quá hạn |
 | `break_ms` | `hardware.json → stm32_io` | Chờ giữa pha nhả và pha đóng rơ-le |
 | `di_update_ms + mux_settle_ms` | `hardware.json → stm32_io` | Chờ từ ACK ghi cuối tới khi đọc DI |
 | `READ_STALE_MS` | `common/stm32.py` | Hạn hiển thị của mảng DI trên bảng |
 
 ## 10. Log có sẵn
 
-1. **Nhật ký khung trên giao diện:** trang Test Modbus → tab "Nhật ký".
-   - Hiển thị mọi khung TX/RX của cả COM thật và COM ảo, gồm cả khung của bộ chạy bài.
-   - Có nút "Xuất nhật ký…" ra file `.txt`.
-   - Nguồn dữ liệu: `SerialConnection.frame_logged` → `Backend._frame_logged()` `backend.py:402` → `backend.frame_log` (giữ 500 dòng).
-   - **Lưu ý:** khung được **dựng lại** từ PDU và CRC tính lại, không phải byte thô trên dây. Timeout không có dòng RX. Khung có CRC sai bị Qt bỏ nên không hiện.
-2. **Nhật ký thao tác của công cụ:** `backend.tool['log']` hiện trong cùng tab, ở đầu.
-3. **Phiên JSON:** mỗi attempt có `transactions` (word đã ghi, thời điểm) và `measurements` (giá trị, chất lượng, lý do).
+1. **Khung RTU gần nhất trên giao diện:** hộp thoại Hai mảng STM32 (Chi tiết kết nối), dòng "Khung RTU gần nhất".
+   - Chỉ giữ cặp TX/RX **cuối cùng** của mỗi nguồn (COM thật, COM ảo), gồm cả khung của bộ chạy bài; không có nhật ký nhiều dòng (trang Test Modbus có nhật ký đã gỡ 2026-11-25).
+   - Nguồn dữ liệu: `SerialConnection.frame_logged` → `Backend._frame_logged()` → `backend.stm32.frames[simulation]`.
+   - **Lưu ý:** khung được **dựng lại** từ PDU và CRC tính lại, không phải byte thô trên dây. Timeout không có dòng RX. Khung có CRC sai bị Qt bỏ nên không hiện. Muốn nhật ký đầy đủ: mục 11, 12.
+2. **Phiên JSON:** mỗi attempt có `transactions` (word đã ghi, thời điểm) và `measurements` (giá trị, chất lượng, lý do).
 
 ## 11. Xem byte thô thật trên COM (Qt logging)
 
@@ -456,7 +455,7 @@ Ghi log dùng `%s` lazy như trên để không tốn chi phí khi tắt mức D
 
 ## 13. Debug không cần giao diện: script nhỏ
 
-Script dưới đây đã được chạy thử trên COM ảo (2026-11-19). Nó ghi Mode=1 rồi đọc mảng DI và in khung TX/RX:
+Script dưới đây đã được chạy thử trên COM ảo (2026-12-06). Nó ghi Mode=1 rồi đọc mảng DI và in khung TX/RX:
 
 ```python
 """Ghi Mode=1 rồi đọc DI của CPU giả lập qua COM ảo, in khung TX/RX."""
@@ -500,9 +499,9 @@ Kết quả thực tế:
 TX 0B 06 00 01 00 01 19 60          ← slave 11, FC06, địa chỉ 1 (Mode), giá trị 1, CRC
 RX 0B 06 00 01 00 01 19 60          ← ACK = echo
 ACK ghi 1 [1]
-TX 0B 03 00 01 00 2A 95 7F          ← FC03, từ địa chỉ 1, 0x2A = 42 word
-RX 0B 03 54 00 00 … 88 34           ← 0x54 = 84 byte dữ liệu
-DI[1..12] = [0, 0, 0, 0, 0, 0, 1234, 64969, 2401, 1200, 330, 16854]
+TX 0B 03 00 01 00 35 D4 B7          ← FC03, từ địa chỉ 1, 0x35 = 53 word
+RX 0B 03 6A 00 00 …                 ← 0x6A = 106 byte dữ liệu (cả khung 111 byte)
+DI[1..12] = [0, 0, 0, 0, 0, 0, 1234, 64969, 2400, 1200, 330, 16854]
 ```
 
 Để dùng script với COM thật:
@@ -520,9 +519,9 @@ from src.common.profiles import load_profile
 from src.device import Device          # hoặc dựng Stm32IoMap trực tiếp
 io = Device(load_profile()).io_map
 img = io.apply(io.safe_image(), [{'signal': 'dc_27v', 'value': 1}])
-print(io.writes(io.safe_image(), img))       # [(12, [4])]: ghi Power (DO 12) = bit 2
+print(io.writes(io.safe_image(), img))       # [(15, [64])]: ghi Power (DO 15) = bit 6
 print(len(io.phases(io.safe_image(), img)))  # 1 pha (chỉ đóng, không cần ngắt trước)
-print(io.groups(['xp1_50']))                 # [(7944, ['xp1_50'])]: MUX = 0x1F08
+print(io.groups(['xp1_50']))                 # [(('MUX', 7940), ['xp1_50'])]: MUX = 0x1F04
 ```
 
 Kết quả trên là output thật với profile A45. Tên tín hiệu lấy từ `system.json → signals`. Giá trị action phải khớp `on_value` / `levels` trong `hardware.json`; giá trị khác bị `apply()` từ chối.
@@ -636,8 +635,7 @@ conda run -n qt_env python -m tests.preview_stm32                    # giao di�
 conda run -n qt_env python -B -m unittest tests.test_stm32_modbus -v  # chẩn đoán, ACK, timeout
 conda run -n qt_env python -B -m unittest tests.test_stm32_bench -v   # ánh xạ, simulator, bộ chạy bài
 conda run -n qt_env python -B -m unittest tests.test_virtual_port -v   # COM ảo: CRC, slave FreeModbus, vòng lặp CPU
-conda run -n qt_env python -B -m unittest tests.test_real_bench -v    # đường COM thật (giả lập CPUv1.1), công cụ Test Modbus
-conda run -n qt_env python -m tests.preview_main --state modbus       # xem trang Test Modbus trên COM ảo
+conda run -n qt_env python -B -m unittest tests.test_real_bench -v    # đường COM thật (qua COM ảo): xác minh, D01, nguồn giữ
 conda run -n qt_env python -B -m unittest tests.test_serial_connection -v
 ```
 

@@ -23,7 +23,7 @@ phần mềm hoàn thiện (mục 9).
 
 | Tình huống | Cần làm |
 |---|---|
-| Vẫn dùng STM32 CPUv1.0 hoặc CPUv1.1 (bản đồ đã có trong `CPU_MAPS`); chỉ khác khối/bài/tín hiệu/dải/bo con | Tạo profile JSON mới (mục 2–4), chọn `hardware.cpu_map`, sửa vài nhãn Login (mục 6) |
+| Vẫn dùng STM32 CPU firmware CPUv1.1 gom nhóm (bản đồ duy nhất trong `CPU_MAPS`); chỉ khác khối/bài/tín hiệu/dải/bo con | Tạo profile JSON mới (mục 2–4), sửa vài nhãn Login (mục 6) |
 | Cần tiêu chí khác `nominal ± tolerance`, hoặc thao tác chưa có (xung, đo tần số, UART/SSI…) | JSON + sửa mã (mục 7) |
 | MCU hoặc bản đồ thanh ghi chưa có trong `CPU_MAPS` | JSON + thêm bản đồ/sửa mã tầng giao thức (mục 7) |
 
@@ -45,7 +45,7 @@ chuyển kết quả vào JSON và xóa phiếu.
 |---|---|---|---|
 | 3.1 | `system.json` | `id`, `name`, `subtitle`; khai báo **mọi** tín hiệu (đo, lệnh, trạng thái) với đơn vị đúng; `status_signals`; bài tự kiểm tra `diagnostics` | 06 Cấu hình → system.json |
 | 3.2 | File đối tượng | `id`, `name`, `version`; chép **nguyên văn** tài liệu vào `source_paragraphs`; `sequences` (chuẩn bị/kết thúc, ghi `basis`); từng bài/bước với `actions`, `wait_ms`, `checks` (`nominal`, `tolerance`) | 06 Cấu hình → File đối tượng |
-| 3.3a | `hardware.json` | **Đọc firmware CPU** để chọn `cpu_map` (so `System_Register.h`: index `Matrix`/`CDT`, kích thước mảng) và slave ID (CPUv1.1: 8 + công tắc ID). Đọc firmware bo con: slave ID, mỗi thanh ghi điều khiển gì, có kiểm giới hạn không (ví dụ RLMUX không kiểm kênh < 32 → đặt `mux_layout.channels`) | 02 Giao thức mục 3.1, 04 Firmware mục 11 |
+| 3.3a | `hardware.json` | **Đọc firmware CPU**: so struct DO/DI trong `System_Register.h` với `CPU_V11` (thứ tự trường = index, kích thước mảng, cờ `USE_*` bo nào được gửi); khớp thì giữ `cpu_map = "CPUv1.1"`, khác thì thêm bản đồ mới (mục 7). Slave ID = 8 + công tắc ID. Đọc firmware bo con: slave ID, mỗi thanh ghi điều khiển gì, có kiểm giới hạn không (ví dụ RLMUX không kiểm kênh < 32 → đặt `mux_layout.channels`) | 02 Giao thức mục 3.1, 04 Firmware mục 11 |
 | 3.3 | `hardware.json` | Mỗi tín hiệu dùng trong `actions`/`checks`/`sequences` có mục `stm32_io`. **Phân bổ bit** (mục 3a): rơ-le nguồn và lệnh bật/tắt là output `bit`; chân nhận nhiều mức đi qua bo matrix (`matrix_boards` + `sources`); đo qua MUX (số kênh) vào ADC; số đo ngoài nhập tay là input `manual`. Mục chưa đo kiểm để `assumed`; mục phần cứng không làm được để `unsupported` + `reason`. Thêm tín hiệu mới vào `wire_signals` | 06 Cấu hình → hardware.json |
 | 3.4 | `mock.json` | `stm32_cases`: "khi các lệnh X đang bật thì khối trả Y" (dữ liệu demo, độc lập với dải tiêu chuẩn). `stm32_timing.loop_ms` = chu kỳ vòng lặp MCU; `hardware.json` → `stm32_io.di_update_ms` ≥ 2 × giá trị này | 06 Cấu hình → mock.json |
 
@@ -55,7 +55,7 @@ chuyển kết quả vào JSON và xóa phiếu.
 2. Mức cố định (nguồn, ±3 V, 27 V, đất, xung…) lấy từ nguồn ngoài qua rơ-le; DAC chỉ cho mức nhỏ thay đổi theo bài.
 3. **Tránh các bit firmware tự bật khi `Mode ≠ 1`/reset** (`hmi_forced_bits`, xem [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 5). Với bo matrix, quy đổi các bit đó ra (đầu vào, đầu ra) và để trống đầu vào tương ứng, để MCU reset không đưa nguồn ra chân.
 4. Đặt `interlocks` cho các nguồn không được bật cùng lúc; bước đổi nguồn sẽ được ngắt trước đóng sau (`break_ms`).
-5. Bo/thanh ghi mà firmware CPU chưa chuyển tiếp: khai báo `extra_write_registers` và ghi "cần sửa FW" trong `unresolved`; muốn khóa thì đặt bo đó `unsupported`.
+5. Bo/thanh ghi mà firmware CPU chưa chuyển tiếp: sửa firmware CPU và thêm thanh ghi vào `CpuMap` cùng lúc ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 7); trong lúc chờ, đặt bo đó `unsupported` (bài dùng nó BLOCKED).
 6. Ghi bảng phân bổ vào [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 10 (hoặc mục tương ứng của giá thử mới) để người đi dây làm theo, và ghi các điểm cần kiểm vào PROGRESS.
 
 Nguyên tắc khi điền:
@@ -96,12 +96,14 @@ conda run -n qt_env python -B -m unittest discover -s tests
 
 1. Mở COM ở chế độ Modbus RTU: phần mềm tự đọc FC03; phải thấy "Sẵn sàng · COM THẬT". Sai slave → kiểm công tắc ID
    và `stm32_io.slave`.
-2. Chạy **Tự kiểm tra** (D01, D02). D02 cho chu kỳ vòng lặp CPU thật: chỉnh `di_update_ms` (≥ 2 chu kỳ), `break_ms`,
-   ngưỡng D02 và `stm32_timing.loop_ms` theo số đo. Chu kỳ lớn bất thường thường do CPU gửi tới bo không lắp
-   (+100 ms mỗi khung gửi tới bo vắng; A45 với CPUv1.1 gốc ≈ 360–380 ms, [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 2).
-3. Dùng trang **Test Modbus** kiểm từng rơ-le nguồn, từng điểm giao matrix, từng kênh MUX bằng đồng hồ; đo bảng DAC.
-   Mục nào đúng thì đổi `status` thành `verified` (bo matrix, DAC, output, input).
-4. Bài đo chạy trên mạch thật khi mọi mục nó dùng đã `verified` và D02 đạt; có hộp thoại xác nhận trước mỗi lượt.
+2. Chạy **Tự kiểm tra** (D01). Đo chu kỳ vòng lặp CPU bằng `LoopCnt` (DI 51) trong hộp thoại Hai mảng STM32: đọc hai
+   lần cách nhau vài giây. Chỉnh `di_update_ms` (≥ 2 chu kỳ), `break_ms` và `stm32_timing.loop_ms` theo số đo. Chu kỳ
+   lớn bất thường thường do bo bật cờ `USE_*` mà không trả lời (+100 ms mỗi khung; xem bit `BoardErr`,
+   [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 2).
+3. Dùng hộp thoại **Hai mảng STM32** (ghi thô từng thanh ghi) kiểm từng rơ-le nguồn, từng điểm giao matrix, từng kênh
+   MUX bằng đồng hồ; đo bảng DAC ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 7). Mục nào đúng thì đổi `status`
+   thành `verified` (bo matrix, DAC, output, input).
+4. Bài đo chạy trên mạch thật khi mọi mục nó dùng đã `verified`; có hộp thoại xác nhận trước mỗi lượt.
    Chi tiết: [05 Vận hành mục 3](05_VAN_HANH_GIAO_DIEN.md).
 
 ## 6. Nhãn cố định trong mã
@@ -150,7 +152,7 @@ Giới hạn (2026-11-18):
 - Tiêu chí chỉ có dạng `nominal ± tolerance` (có thể so trị tuyệt đối).
 - Thao tác: bật/tắt bit, chọn nguồn qua bo matrix, một mức DAC tại một thời điểm, đo ADC qua MUX, nhập tay.
 - Bo matrix chỉ hỗ trợ bố cục `out*8+in` (8 đầu vào).
-- Bản đồ thanh ghi chọn trong `CPU_MAPS` (CPUv1.0, CPUv1.1); firmware khác phải thêm bản đồ vào `src/common/stm32.py` kèm test.
+- Bản đồ thanh ghi: chỉ CPUv1.1 gom nhóm trong `CPU_MAPS`; firmware khác phải thêm bản đồ vào `src/common/stm32.py` kèm test.
 - `wire_signals` của giao thức cũ vẫn bắt buộc.
 
 Lịch sử:
@@ -160,3 +162,5 @@ Lịch sử:
 - 2026-11-21: đổi tên thành `07_CHUYEN_GIA_THU_MOI.md`, thêm mục lục, tham chiếu theo bộ tài liệu 01–07.
 - 2026-11-19: thêm bước 3.3a (đọc firmware chọn `cpu_map`, slave, giới hạn bo con); mục 5 thành quy trình ghép mạch thật
   (xác minh FC03, D02, Test Modbus, `verified`).
+- 2026-12-06: bỏ bản đồ CPUv1.0 và `extra_write_registers`; mục 1, 3a, 5 theo CPUv1.1 gom nhóm (D01, `LoopCnt`, hộp
+  thoại Hai mảng STM32 thay D02 và trang Test Modbus đã gỡ).

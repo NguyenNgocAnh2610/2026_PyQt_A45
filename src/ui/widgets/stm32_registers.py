@@ -14,9 +14,16 @@ WRITE_WARNINGS = {
     'DataO2': 'Lệnh encoder TỰ XÓA: ghi là phát xung ngay.',
     'DataO3': 'SSI: dùng lại chân UART.',
     'CDT': 'bit8 = phát chuỗi UART lặp mỗi vòng; CPUv1.1 bit9 = đổi baud.',
-    'MUX': 'Byte thấp = kênh MUX1, byte cao = MUX2; kênh ≥ 32 bị phần mềm chặn.',
+    'MUX': 'RLMUX 1 (ID 10): byte thấp = kênh MUX1, byte cao = MUX2; kênh ≥ 32 bị phần mềm chặn.',
+    'MUX2': 'RLMUX 2 (ID 11), cùng mã hóa như MUX.',
+    'MUX3': 'RLMUX 3 (ID 12, dự phòng).',
+    'MUX4': 'RLMUX 4 (ID 13, dự phòng).',
+    'Power': 'RLPW (ID 3): bit k → RL k+1; bit 7–9 bị CPU tự bật khi Mode ≠ 1.',
     'Matrix0': 'Bo matrix ID 6, rơ-le RL1–RL16 (bit k → RL k+1).',
     'Matrix1': 'Bo matrix ID 6, rơ-le RL17–RL32.',
+    'Matrix2_0': 'Bo matrix ID 7, RL1–RL16.', 'Matrix2_1': 'Bo matrix ID 7, RL17–RL32.',
+    'Matrix3_0': 'Bo matrix ID 8, RL1–RL16.', 'Matrix3_1': 'Bo matrix ID 8, RL17–RL32.',
+    'Matrix4_0': 'Bo matrix ID 9, RL1–RL16.', 'Matrix4_1': 'Bo matrix ID 9, RL17–RL32.',
 }
 
 
@@ -33,7 +40,7 @@ class Stm32RegistersPanel(QWidget):
         self.simulation.setChecked(True)
         self.slave = QSpinBox()
         self.slave.setRange(1, 247)
-        self.slave.setValue(slave if slave is not None else backend.tool['slave'])
+        self.slave.setValue(slave if slave is not None else backend.cpu_slave)
         if backend.device.io_map is not None:
             # PC talks only to the CPU; sub-boards are reached through its registers.
             cpu = backend.device.io_map.slave
@@ -176,7 +183,7 @@ class Stm32RegistersPanel(QWidget):
 
     def _poll(self):
         b = self.backend
-        if not self.isVisible() or b.busy or b.serial_read_pending or b.tool_busy or b.closed:
+        if not self.isVisible() or b.busy or b.serial_read_pending or b.bench_token is not None or b.closed:
             return  # Reads only; skipped while anything else is on the bus.
         try:
             b.request_stm32(simulation=self.simulation.isChecked(), slave=self.slave.value(), background=True)
@@ -216,24 +223,33 @@ class Stm32RegistersPanel(QWidget):
         decoded = decode_stm32(state.mod_buf_to_read, self.cpu_map) if valid else None
         for row in range(self.rx.rowCount()):
             self.rx.item(row, 2).setText(str(state.mod_buf_to_read[row]) if valid and row else '—')
-            self.rx.item(row, 3).setText(decode_cell(row, state.mod_buf_to_read, decoded) if decoded else '')
+            self.rx.item(row, 3).setText(decode_cell(self.cpu_map.read_names[row], state.mod_buf_to_read[row], decoded)
+                                         if decoded else '')
         received = ' · '.join(f'{name}: {data.hex(" ").upper()}' for name, data in decoded['received'].items()) \
             if decoded else '—'
         self.bytes_label.setText('Bộ đệm UART nhận (low byte trước; chưa biết độ dài hợp lệ): ' + received)
 
 
-def decode_cell(row, words, decoded):
-    """Human meaning of DI index ``row`` (indices 1–19 are common to all maps)."""
-    if 7 <= row <= 11:
-        return f"{decoded['adc_volts'][row - 7]:.2f} V"
-    if row == 12:
+def decode_cell(name, word, decoded):
+    """Human meaning of one DI register, by name (positions differ per map)."""
+    if name.startswith('ADC') and name.endswith('_val'):
+        return f"{decoded['adc_volts'][int(name[3])]:.2f} V"
+    if name == 'Ohm_val':
         value = decoded['resistance_ohms']
         return 'Quá thang / hở' if value is None else f'{value:g} Ω'
-    if row == 13:
-        return f'{words[row] & 1023:010b} (b9…b0)'
-    if row in (14, 17):
-        return str(decoded['encoder_count' if row == 14 else 'encoder_num_pulse'])
-    if row == 1:
+    if name == 'DIN':
+        return f'{word & 1023:010b} (b9…b0)'
+    if name in ('DataI1', 'DataI4'):
+        return str(decoded['encoder_count' if name == 'DataI1' else 'encoder_num_pulse'])
+    if name in ('I_AC', 'I_DC'):
+        return f'{(word - 65536 if word & 0x8000 else word) / 1000:g} A'
+    if name == 'U_AC':
+        return f'{(word - 65536 if word & 0x8000 else word) / 100:g} V'
+    if name in ('MeasValid', 'BoardErr'):
+        return f'0x{word:04X}'
+    if name == 'ModeEcho':
+        return 'PC điều khiển' if word == 1 else 'HMI (Mode ≠ 1)'
+    if name == 'Mode':
         return 'Firmware hiện giữ 0'
     return ''
 

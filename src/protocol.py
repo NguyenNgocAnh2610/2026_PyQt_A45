@@ -11,8 +11,7 @@ from dataclasses import dataclass
 from PySide6.QtSerialBus import QModbusDataUnit
 
 from src.common.testing import Sample
-from src.common.stm32 import (READ_COUNT, WRITE_COUNT, ReadRegister as RI, ReadRegister, WriteRegister,
-                              DEFAULT_CPU_MAP)
+from src.common.stm32 import DEFAULT_CPU_MAP
 from src.common.wire import MAGIC, VERSION, MAX_PAYLOAD, MAX_FRAME, MAX_SIGNALS, OPERATIONS, Opcode, QUALITY
 
 
@@ -57,38 +56,46 @@ def encode_encoder(period_ms, pulses, forward=True):
     return [0x8000 | (0x4000 if forward else 0) | period_ms, pulses]
 
 
-def stm32_write_words(address, values, limit=WRITE_COUNT):
-    """``limit`` > WRITE_COUNT only for registers a profile declares as a
-    proposed CPU firmware extension (``stm32_io.extra_write_registers``)."""
+def stm32_write_words(address, values, limit=DEFAULT_CPU_MAP.write_count):
+    """Validate a DO write: index 0 is reserved, the run must fit ``limit`` words."""
     words = register_words(values)
     if not isinstance(address, int) or isinstance(address, bool) or address < 1 or not words or address + len(words) > limit:
         raise ValueError(f'Vùng ghi STM32 chỉ có địa chỉ 1–{limit - 1}; địa chỉ 0 dành riêng.')
     return words
 
 
+STATUS_REGISTERS = ('BoardErr', 'LoopCnt', 'ModeEcho', 'BootId')
+
+
 def decode_stm32(words, cpu_map=DEFAULT_CPU_MAP):
-    """Decode a full DI bank (index 0 = Null). Index 1–19 are identical in
-    every supported firmware; the UART receive buffers depend on ``cpu_map``."""
+    """Decode a full DI bank (index 0 = Null) by register NAME of ``cpu_map``
+    (positions differ between firmware maps)."""
     words = register_words(words)
     if len(words) != cpu_map.read_count:
         raise ValueError(f'Mảng đọc {cpu_map.name} cần {cpu_map.read_count} phần tử, gồm Null tại 0.')
-    resistance = words[RI.Ohm_val]
+
+    def word(name):
+        return words[cpu_map.read_index(name)]
+    resistance = word('Ohm_val')
     metric = resistance >> 14
     amount = (resistance & 0x3FFF) / 100.0
-    return {
-        'adc_volts': [decode_int16(v) / 100.0 for v in words[RI.ADC0_val:RI.ADC4_val + 1]],
+    decoded = {
+        'adc_volts': [decode_int16(word(f'ADC{i}_val')) / 100.0 for i in range(5)],
         'resistance_ohms': None if metric == 3 else amount * (1, 1000, 1000000)[metric],
         'resistance_quality': 'overrange' if metric == 3 else 'valid',
-        'din_levels': [(words[RI.DIN] >> bit) & 1 for bit in range(10)],
-        'encoder_count': decode_int16(words[RI.DataI1]),
-        'encoder_a': words[RI.DataI2], 'encoder_b': words[RI.DataI3],
-        'encoder_num_pulse': decode_int16(words[RI.DataI4]),
-        'ssi_ident': words[RI.DataI5],
+        'din_levels': [(word('DIN') >> bit) & 1 for bit in range(10)],
+        'encoder_count': decode_int16(word('DataI1')),
+        'encoder_a': word('DataI2'), 'encoder_b': word('DataI3'),
+        'encoder_num_pulse': decode_int16(word('DataI4')),
+        'ssi_ident': word('DataI5'),
         # Low byte first inside each word; the valid length is unknown (CDN).
         'received': {name: struct.pack(f'<{count}H', *words[first:first + count])
                      for name, first, count in cpu_map.uart_buffers},
         'received_length': None,
     }
+    if all(cpu_map.has_read(name) for name in STATUS_REGISTERS):
+        decoded['status'] = {name: word(name) for name in STATUS_REGISTERS}
+    return decoded
 
 
 class UnsupportedSignal(ValueError):
@@ -104,19 +111,33 @@ class Stm32IoMap:
     decides that an output is safe.
 
     Output kinds:
-    - ``bit``: one relay/DOUT bit that switches a fixed source (``on_value``);
+    - ``bit``: relay/DOUT bit(s) that switch a fixed source (``on_value``);
+      ``bits`` (list) switches several relays together (e.g. three phases);
       ``off_value`` (optional) or ``None`` opens it.
     - ``pin``: one bench pin wired to a signal-relay matrix board. Each matrix
       input carries a ready-made source (fixed level, ground, DAC, pulse). The
       pin is connected to at most one input at a time; ``None`` leaves it open.
+
+    Input kinds read over FC03: ``adc`` (CPU ADC behind a MUX channel),
+    ``module`` (reading an external meter sends to the CPU, with a validity
+    bit and an update counter; optionally behind a MUX channel), ``link``.
+    ``manual`` inputs are entered by the operator.
+
+    Several MUX registers (one per RLMUX board) may exist: an input names its
+    board with ``mux_register`` (default: the first). Measuring selects that
+    register's channel and leaves every other MUX register idle.
+
+    ``hold_registers`` (e.g. Power) keep their value between tests: the
+    *signal* safe image releases matrix/MUX/DAC but keeps those words.
     """
 
     def __init__(self, io, cpu_map=DEFAULT_CPU_MAP):
         self.cpu_map = cpu_map
         self.slave = io['slave']
-        self.extra = {name: int(address) for name, address in io.get('extra_write_registers', {}).items()}
-        self.write_count = max([cpu_map.write_count] + [address + 1 for address in self.extra.values()])
-        self.mux = self.address(io['mux_register'])
+        self.write_count = cpu_map.write_count
+        self.mux_registers = list(io.get('mux_registers') or [io['mux_register']])
+        self.mux_addresses = {name: self.address(name) for name in self.mux_registers}
+        self.mux = self.mux_addresses[self.mux_registers[0]]
         layout = io.get('mux_layout', {})
         self.mux_banks = layout.get('banks', 1)
         self.mux_bank_bits = layout.get('bank_bits', 16)
@@ -138,11 +159,10 @@ class Stm32IoMap:
         self._base = {self.address(name): value for name, value in base.items()}
         self.relay_registers = {self.address(register) for entry in self.outputs.values()
                                 for register, _ in self.points(entry)}
+        self.hold_addresses = [self.address(name) for name in io.get('hold_registers', [])]
 
     def address(self, name):
-        """DO index of a CPUv1.0 register or of a declared firmware extension."""
-        if name in self.extra:
-            return self.extra[name]
+        """DO index of a CPU register (KeyError if the firmware map lacks it)."""
         return self.cpu_map.write_index(name)
 
     @staticmethod
@@ -168,12 +188,17 @@ class Stm32IoMap:
         return pins
 
     @staticmethod
-    def points(entry):
+    def bits(entry):
+        """Bits of a ``bit`` output (``bits`` list or a single ``bit``)."""
+        return list(entry['bits']) if 'bits' in entry else [entry['bit']]
+
+    @classmethod
+    def points(cls, entry):
         """(register, bit) contacts an output owns; none when unsupported."""
         if entry.get('status') == 'unsupported':
             return []
         if entry.get('kind') == 'bit':
-            return [(entry['register'], entry['bit'])]
+            return [(entry['register'], bit) for bit in cls.bits(entry)]
         if entry.get('kind') == 'pin':
             return [(p['register'], p['bit']) for p in entry['levels'] + ([entry['dac']] if entry['dac'] else [])]
         return []
@@ -181,6 +206,23 @@ class Stm32IoMap:
     def safe_image(self):
         """Session registers (Mode=1 …) plus every owned output switched off."""
         return dict(self._base)
+
+    def image_known(self, image):
+        return set(self._base) <= set(image or {})
+
+    def signal_safe_image(self, current):
+        """Safe image that keeps the ``hold_registers`` words of ``current``
+        (supplies stay on between tests); full safe image if ``current`` is unknown."""
+        safe = self.safe_image()
+        if self.image_known(current):
+            for address in self.hold_addresses:
+                safe[address] = current[address]
+        return safe
+
+    def held(self, image):
+        """True when a hold register (supply relays) is non-zero in ``image``,
+        or unknown (missing)."""
+        return any(image.get(address, 1) != 0 for address in self.hold_addresses) if self.hold_addresses else False
 
     def _output(self, sid):
         entry = self.outputs.get(sid)
@@ -226,9 +268,11 @@ class Stm32IoMap:
             entry = self._output(sid)
             if entry['kind'] == 'bit':
                 if value is None or ('off_value' in entry and math.isclose(value, entry['off_value'], abs_tol=1e-9)):
-                    self._set(image, entry['register'], entry['bit'], False)
+                    for bit in self.bits(entry):
+                        self._set(image, entry['register'], bit, False)
                 elif math.isclose(value, entry['on_value'], abs_tol=1e-9):
-                    self._set(image, entry['register'], entry['bit'], True)
+                    for bit in self.bits(entry):
+                        self._set(image, entry['register'], bit, True)
                 else:
                     raise ValueError(f"{sid}: tiếp điểm chỉ cấp {entry['on_value']:g}, không đặt được {value:g}.")
                 continue
@@ -329,27 +373,69 @@ class Stm32IoMap:
         """MUX word selecting ``entry``'s channel; other banks stay idle."""
         word = 0
         for bank in range(self.mux_banks):
-            channel = entry['mux'] if entry is not None and entry.get('mux_bank', 0) == bank else self.mux_idle
+            channel = (entry['mux'] if entry is not None and entry.get('mux') is not None
+                       and entry.get('mux_bank', 0) == bank else self.mux_idle)
             word |= channel << (bank * self.mux_bank_bits)
         return word
+
+    def mux_register_of(self, entry):
+        return entry.get('mux_register', self.mux_registers[0])
 
     def mux_channels(self, word):
         """Channel per bank encoded in a MUX word."""
         mask = (1 << self.mux_bank_bits) - 1
         return [(word >> (bank * self.mux_bank_bits)) & mask for bank in range(self.mux_banks)]
 
+    def bad_mux_channel(self, address, values):
+        """(word, channel) of the first MUX word in a write that selects a
+        channel the RLMUX firmware would index out of range; None if safe."""
+        for mux in self.mux_addresses.values():
+            if address <= mux < address + len(values):
+                word = values[mux - address]
+                bad = [c for c in self.mux_channels(word) if c >= self.mux_channel_count]
+                if bad:
+                    return word, bad[0]
+        return None
+
+    def mux_select(self, image, register, word):
+        """Image with ``register`` = ``word`` and every other MUX register idle."""
+        target = dict(image)
+        idle = self.mux_word()
+        for name, address in self.mux_addresses.items():
+            target[address] = word if name == register else idle
+        return target
+
     def groups(self, signals):
-        """[(MUX word | None, [signals])]; one FC03 per group."""
+        """[((MUX register, word) | None, [signals])]; one FC03 per group."""
         groups = {}
         for sid in signals:
             entry = self._input(sid)
-            if entry['kind'] not in ('adc', 'link'):
+            if entry['kind'] not in ('adc', 'link', 'module'):
                 raise ValueError(f'{sid}: kiểu đo {entry["kind"]} không đọc qua FC03 thường.')
-            groups.setdefault(self.mux_word(entry) if entry['kind'] == 'adc' else None, []).append(sid)
+            key = None
+            if entry['kind'] in ('adc', 'module') and entry.get('mux') is not None:
+                key = (self.mux_register_of(entry), self.mux_word(entry))
+            groups.setdefault(key, []).append(sid)
         return list(groups.items())
 
+    def modules(self, signals):
+        """Inputs among ``signals`` read from an external meter (``module``)."""
+        return [sid for sid in signals if self._input(sid).get('kind') == 'module']
+
+    def module_ready(self, words, base, sid):
+        """(fresh, valid) of a module input: its update counter advanced by at
+        least two since ``base`` (a full meter reading after the selection)
+        and its validity bit is set."""
+        entry = self._input(sid)
+        counter = words[self.cpu_map.read_index(entry['counter'])]
+        valid = words[self.cpu_map.read_index(entry.get('valid_register', 'MeasValid'))] >> entry['valid_bit'] & 1
+        return ((counter - base.get(sid, counter)) & 0xFFFF) >= 2, bool(valid)
+
+    def module_counter(self, words, sid):
+        return words[self.cpu_map.read_index(self._input(sid)['counter'])]
+
     def decode(self, words, sid):
-        """Physical value from a 30-word DI snapshot (index 0 = Null)."""
+        """Physical value from a DI snapshot (index 0 = Null)."""
         entry = self._input(sid)
         if entry['kind'] == 'link':
             return 1  # Only the fact that a valid FC03 reply arrived.
@@ -375,8 +461,11 @@ class Stm32IoMap:
             if entry['status'] == 'unsupported':
                 continue
             if entry['kind'] == 'bit':
-                if self._is_set(image, entry):
+                states = [self._is_set(image, dict(register=entry['register'], bit=b)) for b in self.bits(entry)]
+                if all(states):
                     active[sid] = entry['on_value']
+                elif any(states):
+                    active[sid] = None  # Only some phases closed: abnormal, matches nothing.
                 continue
             closed = [p for p in entry['levels'] if self._is_set(image, p)]
             dac_on = entry['dac'] is not None and self._is_set(image, entry['dac'])

@@ -76,7 +76,7 @@ class NavigationTests(unittest.TestCase):
         window = self.login()
         original = window.pages.widget(0)
         window.serial_edit.setText('DEMO-123')
-        window.connection_bar.adapter.setCurrentIndex(2)
+        window.connection_bar.adapter.setCurrentIndex(1)
         for button, index in window.nav_buttons:
             self.assertTrue(button.isEnabled())
             QTest.mouseClick(button, Qt.LeftButton)
@@ -89,7 +89,7 @@ class NavigationTests(unittest.TestCase):
         window.navigation.button(0).click()
         self.assertIs(window.pages.widget(0), original)
         self.assertEqual(window.serial_edit.text(), 'DEMO-123')
-        self.assertEqual(window.connection_bar.adapter.currentData(), 'uart')
+        self.assertEqual(window.connection_bar.adapter.currentData(), 'rtu')
         window.navigation.button(0).click()
         self.assertTrue(window.navigation.button(0).isChecked())
 

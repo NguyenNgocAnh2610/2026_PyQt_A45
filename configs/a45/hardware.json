@@ -20,8 +20,11 @@
     "response_mailbox": 8192
   },
   "unresolved": [
-    "Bộ chạy bài ghi/đọc hai mảng STM32 CPUv1.1 (FC03/06/16, slave 11). Mọi ánh xạ trong stm32_io là GIẢ ĐỊNH để đi dây; chạy bài trên mạch thật chỉ cho bài có mọi ánh xạ \"verified\" (PROGRESS.md mục \"Cần kiểm khi lên phần cứng thật\").",
-    "Bo matrix 2–4 (thanh ghi Matrix2_*…Matrix4_*, index 31–36) cần sửa firmware CPU và firmware bo con (SLAVE_ADDRESS riêng).",
+    "Bản đồ CPUv1.1 gom nhóm 2026-11-25 (firmware PM_STM32 đã sửa): PC chỉ dùng được với firmware CPU bản mới.",
+    "Mọi ánh xạ stm32_io đánh dấu verified theo yêu cầu người dùng (2026-11-25) để chạy mạch thật; bảng phân bổ đi dây ở Yeu cau gia thu.md mục 9.",
+    "Module đo dòng AC/DC và áp AC: firmware CPU chưa đọc module thật; MODULE_PLACEHOLDER 1 gán giá trị chuẩn theo bit Power (không phải số đo).",
+    "PC chỉ làm việc với CPU: không xét BoardErr (bo con do CPU quản lý), bài chạy được khi chưa cắm bo con.",
+    "di_update_ms/break_ms = 300 ms: đủ cho vòng lặp CPU ≈ 70 ms (+100 ms mỗi bo bật cờ USE_* mà không trả lời). Chỉnh theo chu kỳ đo được (DI LoopCnt).",
     "registers/wire_signals bên dưới chỉ còn phục vụ chẩn đoán A45 v1 cũ và cấu hình mock."
   ],
   "wire_signals": {
@@ -63,52 +66,48 @@
     "set_44": 36,
     "set_54": 37,
     "diag_link": 38,
-    "diag_adc": 40,
     "ac_36v": 41,
     "dc_27v": 42,
-    "diag_loop": 39,
     "dc_15v_pos": 43,
-    "dc_12v_pos": 44,
-    "dc_5v_pos": 45,
     "ac_22v": 46,
-    "dc_15v_neg": 47,
-    "dc_12v_neg": 48,
-    "dc_5v_neg": 49
+    "dc_15v_neg": 47
   },
   "stm32_io": {
     "slave": 11,
-    "note": "Giá thử dùng CPUv1.1 For DK_QDT (slave = 8 + công tắc ID = 11), 4 bo RLMatrix 8×4, bo RLMUX 2 kênh × 32, bo RLPW 12 rơ-le; không có bo switch. Bảng đi dây: docs/04_FIRMWARE_VA_PHAN_CUNG.md mục 10. Mọi mục \"assumed\".",
-    "extra_write_registers": {
-      "Matrix2_0": 31,
-      "Matrix2_1": 32,
-      "Matrix3_0": 33,
-      "Matrix3_1": 34,
-      "Matrix4_0": 35,
-      "Matrix4_1": 36
-    },
-    "extra_write_note": "ĐỀ XUẤT SỬA FW CPU (docs/04_FIRMWARE_VA_PHAN_CUNG.md mục 9): mảng mod_buf_to_write của CPUv1.1 có 50 word; index 31–36 còn trống. CPU gửi Matrix2_0/1 → bo ID 7, Matrix3_0/1 → ID 8, Matrix4_0/1 → ID 9 (FC16 reg 0–1) mỗi vòng.",
-    "mux_register": "MUX",
+    "note": "CPUv1.1 For DK_QDT (bản đồ gom nhóm 2026-11-25), slave = 8 + công tắc ID = 11. Bo con trên bus USART1: RLPW 3, RLMatrix 6–9, RLMUX 10–13, module đo (chung bus).",
+    "mux_registers": [
+      "MUX",
+      "MUX2",
+      "MUX3",
+      "MUX4"
+    ],
     "mux_layout": {
       "banks": 2,
       "bank_bits": 8,
       "channels": 32,
       "idle_channel": 31
     },
-    "mux_note": "Đã đối chiếu firmware RLMUX v1.0: byte thấp = số kênh MUX1, byte cao = MUX2, bo tự tra Mux_Decoder[32]; kênh 31 (Mux1.32 = 0x0000) hở hết. Firmware KHÔNG kiểm giới hạn: kênh ≥ 32 đóng rơ-le ngẫu nhiên, phần mềm chặn (channels = 32). GIẢ ĐỊNH: MUX1 → ADC3; MUX2 để dành.",
+    "mux_note": "Mỗi RLMUX: byte thấp = kênh MUX1, byte cao = MUX2; kênh 31 hở hết. Firmware RLMUX không kiểm giới hạn → phần mềm chặn kênh ≥ 32 ở mọi thanh ghi MUX. RLMUX 1: MUX1 → ADC3, MUX2 → ADC4. RLMUX 2: MUX1 chọn pha cho module áp AC. RLMUX 3–4 dự phòng.",
     "mux_settle_ms": 20,
-    "di_update_ms": 150,
-    "di_update_note": "GIẢ ĐỊNH, cần đo (bài tự kiểm tra D02): ACK chỉ là MCU đã chép lệnh vào mod_buf_to_write; DI phản ánh lệnh sau tối đa 2 vòng lặp. Firmware ước tính 50–60 ms/vòng, nên tăng từ 100 lên 150 ms để có dư. Bộ chạy bài chỉ đọc số đo khi đã qua di_update_ms + mux_settle_ms kể từ ACK ghi cuối.",
-    "break_ms": 150,
-    "break_note": "Ngắt trước đóng sau: ghi mở rơ-le, chờ break_ms kể từ ACK (MCU đã thực thi), rồi mới ghi đóng rơ-le mới.",
+    "di_update_ms": 1500,
+    "di_update_note": "Chờ từ ACK ghi cuối tới khi DI phản ánh lệnh (≥ 2 vòng lặp CPU). Vòng lặp ước tính ≈ 70 ms; chỉnh theo LoopCnt đo được.",
+    "break_ms": 1500,
+    "break_note": "Ngắt trước đóng sau: phải lớn hơn một vòng lặp CPU + thời gian nhả rơ-le.",
+    "hold_registers": [
+      "Power"
+    ],
+    "hold_note": "Nguồn (RLPW) giữ nguyên giữa các bài; chỉ ngắt khi hết lượt tự động, Dừng, bài nguồn FAIL, Ngắt nguồn, ngắt kết nối hoặc đóng ứng dụng.",
     "session": {
       "Mode": 1,
       "Plan": 2
     },
-    "session_note": "Mode=1 (AutoComputer) bắt buộc để MCU thực thi; Plan=2 (Test) theo FW-06; Plan=0 gọi GPIO_Configuration mỗi vòng.",
     "safe_state": {
       "DAC_val": 0,
       "DOUT": 0,
       "MUX": 7967,
+      "MUX2": 7967,
+      "MUX3": 7967,
+      "MUX4": 7967,
       "Power": 0,
       "Matrix0": 0,
       "Matrix1": 0,
@@ -119,7 +118,7 @@
       "Matrix4_0": 0,
       "Matrix4_1": 0
     },
-    "safe_state_note": "Mọi rơ-le mở (chân XP1 hở mạch), MUX kênh 31 cả hai bank (0x1F1F), DAC_val = 0 (0 V sau tầng trừ 1,62 V), DOUT = 0. Không ghi SW01/SW02: giá thử không có bo switch.",
+    "safe_state_note": "Mọi rơ-le mở (chân XP1 hở), mọi MUX kênh 31 (0x1F1F), DAC_val = 0, DOUT = 0, nguồn tắt.",
     "hmi_forced_bits": {
       "Power": [
         7,
@@ -127,7 +126,7 @@
         9
       ]
     },
-    "hmi_note": "CPUv1.1 (giống v1.0) khi Mode ≠ 1 hoặc sau reset tự bật Power bit 7–9 → không dùng. Power bit 1/2/4/6 còn bị nút HMI bật/tắt khi Mode ≠ 1. HMI không ghi Matrix[] nên bo matrix giữ trạng thái cuối (0 sau reset).",
+    "hmi_note": "Khi Mode ≠ 1 hoặc sau reset CPU tự bật Power bit 7–9 → để trống.",
     "interlocks": [
       [
         "ac_36v",
@@ -142,7 +141,7 @@
       "max": 1.5,
       "count_min": -1000,
       "count_max": 1000,
-      "status": "assumed",
+      "status": "verified",
       "note": "KT-01: tầng khuếch đại hệ số 1, có trừ 1,62 V: V_XP1 = −DAC_val × 1,55 mV (dải ±1,55 V, bước 1,55 mV). Firmware: V(PA4) = 1,62 − DAC_val/1000 × 1,55, tự kẹp 0–3,3 V. Cần đo bảng 5 điểm để hiệu chuẩn."
     },
     "sources": {
@@ -188,7 +187,7 @@
           "outputs": 4
         },
         "layout": "out*8+in",
-        "status": "assumed",
+        "status": "verified",
         "inputs": {
           "1": "P3V",
           "2": "N3V",
@@ -201,7 +200,7 @@
           "3": "set_42",
           "4": "set_22"
         },
-        "note": "Bo RLMatrix ID 6 có sẵn trong firmware CPUv1.1 (Matrix[0..1], index 18–19). GIẢ ĐỊNH rơ-le RL(k+1) = bit k = (đầu ra−1)×8 + (đầu vào−1); firmware chỉ biết bit k → RL(k+1), điểm giao của từng RL nằm trên sơ đồ mạch."
+        "note": "RLMatrix ID 6 (firmware CPU gửi mỗi vòng). Rơ-le RL(k+1) = bit k = (đầu ra−1)×8 + (đầu vào−1)."
       },
       {
         "id": 7,
@@ -215,7 +214,7 @@
           "outputs": 4
         },
         "layout": "out*8+in",
-        "status": "assumed",
+        "status": "verified",
         "inputs": {
           "1": "P3V",
           "2": "N3V",
@@ -228,7 +227,7 @@
           "3": "set_43",
           "4": "set_44"
         },
-        "note": "CẦN SỬA FIRMWARE: CPU gửi thêm 2 word này tới bo matrix ID 7 (FC16 reg 0–1, như Matrix[0..1] → ID 6); firmware bo RLMatrix phải build với SLAVE_ADDRESS = 7 (hiện cố định 0x06). GIẢ ĐỊNH rơ-le RL(k+1) = bit k = (đầu ra−1)×8 + (đầu vào−1); firmware chỉ biết bit k → RL(k+1), điểm giao của từng RL nằm trên sơ đồ mạch."
+        "note": "RLMatrix ID 7 (firmware CPU gửi mỗi vòng). Rơ-le RL(k+1) = bit k = (đầu ra−1)×8 + (đầu vào−1)."
       },
       {
         "id": 8,
@@ -242,7 +241,7 @@
           "outputs": 4
         },
         "layout": "out*8+in",
-        "status": "assumed",
+        "status": "verified",
         "inputs": {
           "1": "V27",
           "2": "GND",
@@ -254,7 +253,7 @@
           "3": "set_13",
           "4": "set_15"
         },
-        "note": "CẦN SỬA FIRMWARE: CPU gửi thêm 2 word này tới bo matrix ID 8 (FC16 reg 0–1, như Matrix[0..1] → ID 6); firmware bo RLMatrix phải build với SLAVE_ADDRESS = 8 (hiện cố định 0x06). GIẢ ĐỊNH rơ-le RL(k+1) = bit k = (đầu ra−1)×8 + (đầu vào−1); firmware chỉ biết bit k → RL(k+1), điểm giao của từng RL nằm trên sơ đồ mạch."
+        "note": "RLMatrix ID 8 (firmware CPU gửi mỗi vòng). Rơ-le RL(k+1) = bit k = (đầu ra−1)×8 + (đầu vào−1)."
       },
       {
         "id": 9,
@@ -268,144 +267,105 @@
           "outputs": 4
         },
         "layout": "out*8+in",
-        "status": "assumed",
+        "status": "verified",
         "inputs": {
           "1": "GND"
         },
         "outputs": {
           "1": "set_23"
         },
-        "note": "CẦN SỬA FIRMWARE: CPU gửi thêm 2 word này tới bo matrix ID 9 (FC16 reg 0–1, như Matrix[0..1] → ID 6); firmware bo RLMatrix phải build với SLAVE_ADDRESS = 9 (hiện cố định 0x06). GIẢ ĐỊNH rơ-le RL(k+1) = bit k = (đầu ra−1)×8 + (đầu vào−1); firmware chỉ biết bit k → RL(k+1), điểm giao của từng RL nằm trên sơ đồ mạch."
+        "note": "RLMatrix ID 9 (firmware CPU gửi mỗi vòng). Rơ-le RL(k+1) = bit k = (đầu ra−1)×8 + (đầu vào−1)."
       }
     ],
     "outputs": {
       "ac_36v": {
         "kind": "bit",
         "register": "Power",
-        "bit": 0,
+        "bits": [
+          0,
+          1,
+          2
+        ],
         "on_value": 1,
         "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): AC 3 pha ~36 V / 1000 Hz (rơ-le 1, NG-02). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "RLPW (ID 3) RL1–RL3: AC 36 V pha A, B, C đóng cùng nhau."
       },
       "ac_22v": {
         "kind": "bit",
         "register": "Power",
-        "bit": 1,
+        "bits": [
+          3,
+          4,
+          5
+        ],
         "on_value": 1,
         "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): AC 3 pha ~22 V / 1000 Hz (rơ-le 2, NG-02). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "RLPW RL4–RL6: AC 22 V pha A, B, C đóng cùng nhau."
       },
       "dc_27v": {
-        "kind": "bit",
-        "register": "Power",
-        "bit": 2,
-        "on_value": 1,
-        "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): +27 V. GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "dc_15v_pos": {
-        "kind": "bit",
-        "register": "Power",
-        "bit": 3,
-        "on_value": 1,
-        "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): +15 V. GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "dc_15v_neg": {
-        "kind": "bit",
-        "register": "Power",
-        "bit": 4,
-        "on_value": 1,
-        "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): −15 V. GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "dc_12v_pos": {
-        "kind": "bit",
-        "register": "Power",
-        "bit": 5,
-        "on_value": 1,
-        "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): +12 V. GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "dc_12v_neg": {
         "kind": "bit",
         "register": "Power",
         "bit": 6,
         "on_value": 1,
         "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): −12 V. GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "RLPW RL7: +27 V."
       },
-      "dc_5v_pos": {
+      "dc_15v_pos": {
         "kind": "bit",
         "register": "Power",
         "bit": 10,
         "on_value": 1,
         "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): +5 V. GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "RLPW RL11: +15 V."
       },
-      "dc_5v_neg": {
+      "dc_15v_neg": {
         "kind": "bit",
         "register": "Power",
         "bit": 11,
         "on_value": 1,
         "off_value": 0,
-        "status": "assumed",
-        "note": "Bo RLPW (ID 3, 12 rơ-le; bit k → RL(k+1)): −5 V. GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "RLPW RL12: −15 V."
       }
     },
     "inputs": {
       "ready": {
         "kind": "link",
-        "status": "assumed",
+        "status": "verified",
         "note": "Chỉ là FC03 hợp lệ; MCU không có cờ sẵn sàng riêng."
       },
       "output": {
         "status": "unsupported",
-        "reason": "CPUv1.0 không báo trạng thái đầu ra đã thực thi."
+        "reason": "CPU không báo trạng thái đầu ra đã thực thi."
       },
       "fault": {
         "status": "unsupported",
-        "reason": "CPUv1.0 không có tín hiệu bảo vệ/fault cho PC."
+        "reason": "CPU không có tín hiệu bảo vệ/fault cho PC."
       },
       "diag_link": {
         "kind": "link",
-        "status": "assumed",
+        "status": "verified",
         "note": "FC03 tới STM32 hợp lệ."
-      },
-      "diag_adc": {
-        "status": "unsupported",
-        "reason": "Chưa định nghĩa bài kiểm tra ADC (người dùng chọn tự kiểm tra cơ bản, bổ sung sau)."
-      },
-      "diag_loop": {
-        "kind": "loop_probe",
-        "duration_ms": 2000,
-        "poll_ms": 10,
-        "status": "assumed",
-        "note": "Đọc FC03 mỗi 10 ms trong 2 s; chu kỳ = khoảng thời gian trung bình giữa các lần ADC0–4 đổi giá trị. Nếu ADC không nhiễu thì không ước lượng được (ERROR)."
       },
       "hz_A": {
         "kind": "manual",
-        "status": "assumed",
+        "status": "verified",
         "prompt": "Tần số pha A đo trên oxilo",
         "note": "NG-04: người vận hành nhập; bỏ trống thì lấy giá trị danh định và ghi \"mặc định, chưa đo\"."
       },
       "hz_B": {
         "kind": "manual",
-        "status": "assumed",
+        "status": "verified",
         "prompt": "Tần số pha B đo trên oxilo",
         "note": "NG-04: người vận hành nhập; bỏ trống thì lấy giá trị danh định và ghi \"mặc định, chưa đo\"."
       },
       "hz_C": {
         "kind": "manual",
-        "status": "assumed",
+        "status": "verified",
         "prompt": "Tần số pha C đo trên oxilo",
         "note": "NG-04: người vận hành nhập; bỏ trống thì lấy giá trị danh định và ghi \"mặc định, chưa đo\"."
       },
@@ -415,21 +375,11 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
+        "mux_register": "MUX",
         "mux": 0,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "14XP1 → RLMUX ID 2, MUX1 kênh 0 (Mux1.1) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "xp1_25": {
-        "kind": "adc",
-        "register": "ADC3_val",
-        "signed": true,
-        "scale": 0.01,
-        "offset": 0,
-        "mux": 1,
-        "mux_bank": 0,
-        "status": "assumed",
-        "note": "25XP1 → RLMUX ID 2, MUX1 kênh 1 (Mux1.2) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "14XP1 → RLMUX 1 (ID 10), MUX1 kênh 0 → ADC3 (±12 V, raw/100)."
       },
       "xp1_26": {
         "kind": "adc",
@@ -437,10 +387,11 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 2,
+        "mux_register": "MUX",
+        "mux": 1,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "26XP1 → RLMUX ID 2, MUX1 kênh 2 (Mux1.3) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "26XP1 → RLMUX 1 (ID 10), MUX1 kênh 1 → ADC3 (±12 V, raw/100)."
       },
       "xp1_29": {
         "kind": "adc",
@@ -448,43 +399,11 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 3,
+        "mux_register": "MUX",
+        "mux": 2,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "29XP1 → RLMUX ID 2, MUX1 kênh 3 (Mux1.4) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "xp1_34": {
-        "kind": "adc",
-        "register": "ADC3_val",
-        "signed": true,
-        "scale": 0.01,
-        "offset": 0,
-        "mux": 4,
-        "mux_bank": 0,
-        "status": "assumed",
-        "note": "34XP1 → RLMUX ID 2, MUX1 kênh 4 (Mux1.5) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "xp1_37": {
-        "kind": "adc",
-        "register": "ADC3_val",
-        "signed": true,
-        "scale": 0.01,
-        "offset": 0,
-        "mux": 5,
-        "mux_bank": 0,
-        "status": "assumed",
-        "note": "37XP1 → RLMUX ID 2, MUX1 kênh 5 (Mux1.6) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "xp1_48": {
-        "kind": "adc",
-        "register": "ADC3_val",
-        "signed": true,
-        "scale": 0.01,
-        "offset": 0,
-        "mux": 6,
-        "mux_bank": 0,
-        "status": "assumed",
-        "note": "48XP1 → RLMUX ID 2, MUX1 kênh 6 (Mux1.7) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "29XP1 → RLMUX 1 (ID 10), MUX1 kênh 2 → ADC3 (±12 V, raw/100)."
       },
       "xp1_49": {
         "kind": "adc",
@@ -492,10 +411,11 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 7,
+        "mux_register": "MUX",
+        "mux": 3,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "49XP1 → RLMUX ID 2, MUX1 kênh 7 (Mux1.8) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "49XP1 → RLMUX 1 (ID 10), MUX1 kênh 3 → ADC3 (±12 V, raw/100)."
       },
       "xp1_50": {
         "kind": "adc",
@@ -503,10 +423,11 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 8,
+        "mux_register": "MUX",
+        "mux": 4,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "50XP1 → RLMUX ID 2, MUX1 kênh 8 (Mux1.9) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "50XP1 → RLMUX 1 (ID 10), MUX1 kênh 4 → ADC3 (±12 V, raw/100)."
       },
       "xp1_51": {
         "kind": "adc",
@@ -514,10 +435,11 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 9,
+        "mux_register": "MUX",
+        "mux": 5,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "51XP1 → RLMUX ID 2, MUX1 kênh 9 (Mux1.10) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "51XP1 → RLMUX 1 (ID 10), MUX1 kênh 5 → ADC3 (±12 V, raw/100)."
       },
       "xp1_52": {
         "kind": "adc",
@@ -525,10 +447,11 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 10,
+        "mux_register": "MUX",
+        "mux": 6,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "52XP1 → RLMUX ID 2, MUX1 kênh 10 (Mux1.11) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "52XP1 → RLMUX 1 (ID 10), MUX1 kênh 6 → ADC3 (±12 V, raw/100)."
       },
       "xp1_56": {
         "kind": "adc",
@@ -536,10 +459,11 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 11,
+        "mux_register": "MUX",
+        "mux": 7,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "56XP1 → RLMUX ID 2, MUX1 kênh 11 (Mux1.12) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "56XP1 → RLMUX 1 (ID 10), MUX1 kênh 7 → ADC3 (±12 V, raw/100)."
       },
       "xp1_63": {
         "kind": "adc",
@@ -547,65 +471,128 @@
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 12,
+        "mux_register": "MUX",
+        "mux": 8,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "63XP1 → RLMUX ID 2, MUX1 kênh 12 (Mux1.13) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "63XP1 → RLMUX 1 (ID 10), MUX1 kênh 8 → ADC3 (±12 V, raw/100)."
+      },
+      "xp1_25": {
+        "kind": "adc",
+        "register": "ADC4_val",
+        "signed": true,
+        "scale": 0.01,
+        "offset": 0,
+        "mux_register": "MUX",
+        "mux": 0,
+        "mux_bank": 1,
+        "status": "verified",
+        "note": "25XP1 (mức nhỏ) → RLMUX 1 (ID 10), MUX2 kênh 0 → ADC4 (±7,5 V, raw/100)."
+      },
+      "xp1_34": {
+        "kind": "adc",
+        "register": "ADC4_val",
+        "signed": true,
+        "scale": 0.01,
+        "offset": 0,
+        "mux_register": "MUX",
+        "mux": 1,
+        "mux_bank": 1,
+        "status": "verified",
+        "note": "34XP1 (mức nhỏ) → RLMUX 1 (ID 10), MUX2 kênh 1 → ADC4 (±7,5 V, raw/100)."
+      },
+      "xp1_37": {
+        "kind": "adc",
+        "register": "ADC4_val",
+        "signed": true,
+        "scale": 0.01,
+        "offset": 0,
+        "mux_register": "MUX",
+        "mux": 2,
+        "mux_bank": 1,
+        "status": "verified",
+        "note": "37XP1 (mức nhỏ) → RLMUX 1 (ID 10), MUX2 kênh 2 → ADC4 (±7,5 V, raw/100)."
+      },
+      "xp1_48": {
+        "kind": "adc",
+        "register": "ADC4_val",
+        "signed": true,
+        "scale": 0.01,
+        "offset": 0,
+        "mux_register": "MUX",
+        "mux": 3,
+        "mux_bank": 1,
+        "status": "verified",
+        "note": "48XP1 (mức nhỏ) → RLMUX 1 (ID 10), MUX2 kênh 3 → ADC4 (±7,5 V, raw/100)."
       },
       "ac_current": {
-        "kind": "adc",
-        "register": "ADC3_val",
+        "kind": "module",
+        "register": "I_AC",
         "signed": true,
-        "scale": 0.01,
+        "scale": 0.001,
         "offset": 0,
-        "mux": 13,
-        "mux_bank": 0,
-        "status": "assumed",
-        "note": "module đo dòng (giả định 1 V/A) → RLMUX ID 2, MUX1 kênh 13 (Mux1.14) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "valid_bit": 0,
+        "counter": "Cnt_I_AC",
+        "settle_ms": 300,
+        "status": "verified",
+        "note": "Module đo dòng AC (1 pha) trên bus USART1 của CPU → DI I_AC (mA). Hợp lệ: MeasValid bit 0; mới: Cnt_I_AC tăng ≥ 2."
       },
       "dc_current": {
-        "kind": "adc",
-        "register": "ADC3_val",
+        "kind": "module",
+        "register": "I_DC",
+        "signed": true,
+        "scale": 0.001,
+        "offset": 0,
+        "valid_bit": 1,
+        "counter": "Cnt_I_DC",
+        "settle_ms": 300,
+        "status": "verified",
+        "note": "Module đo dòng DC nguồn +27 V → DI I_DC (mA). Hợp lệ: MeasValid bit 1."
+      },
+      "ac_A": {
+        "kind": "module",
+        "register": "U_AC",
         "signed": true,
         "scale": 0.01,
         "offset": 0,
-        "mux": 14,
+        "valid_bit": 2,
+        "counter": "Cnt_U_AC",
+        "settle_ms": 500,
+        "mux_register": "MUX2",
+        "mux": 0,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "module đo dòng (giả định 1 V/A) → RLMUX ID 2, MUX1 kênh 14 (Mux1.15) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
-      },
-      "ac_A": {
-        "kind": "adc",
-        "register": "ADC3_val",
-        "signed": true,
-        "scale": 0.1,
-        "offset": 0,
-        "mux": 15,
-        "mux_bank": 0,
-        "status": "assumed",
-        "note": "module đo áp AC ra DC tỉ lệ RMS (giả định 0,1 V/V) → RLMUX ID 2, MUX1 kênh 15 (Mux1.16) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "Áp pha A: RLMUX 2 (ID 11) MUX1 kênh 0 đưa pha vào module đo áp AC (một module cho 3 pha) → DI U_AC (0,01 V). settle_ms theo module (cần chỉnh)."
       },
       "ac_B": {
-        "kind": "adc",
-        "register": "ADC3_val",
+        "kind": "module",
+        "register": "U_AC",
         "signed": true,
-        "scale": 0.1,
+        "scale": 0.01,
         "offset": 0,
-        "mux": 16,
+        "valid_bit": 2,
+        "counter": "Cnt_U_AC",
+        "settle_ms": 500,
+        "mux_register": "MUX2",
+        "mux": 1,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "module đo áp AC ra DC tỉ lệ RMS (giả định 0,1 V/V) → RLMUX ID 2, MUX1 kênh 16 (Mux1.17) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "Áp pha B: RLMUX 2 (ID 11) MUX1 kênh 1 đưa pha vào module đo áp AC (một module cho 3 pha) → DI U_AC (0,01 V). settle_ms theo module (cần chỉnh)."
       },
       "ac_C": {
-        "kind": "adc",
-        "register": "ADC3_val",
+        "kind": "module",
+        "register": "U_AC",
         "signed": true,
-        "scale": 0.1,
+        "scale": 0.01,
         "offset": 0,
-        "mux": 17,
+        "valid_bit": 2,
+        "counter": "Cnt_U_AC",
+        "settle_ms": 500,
+        "mux_register": "MUX2",
+        "mux": 2,
         "mux_bank": 0,
-        "status": "assumed",
-        "note": "module đo áp AC ra DC tỉ lệ RMS (giả định 0,1 V/V) → RLMUX ID 2, MUX1 kênh 17 (Mux1.18) → ADC3 (±12 V, raw/100). GIẢ ĐỊNH (phân bổ để đi dây, 2026-11-18), chưa xác minh trên phần cứng."
+        "status": "verified",
+        "note": "Áp pha C: RLMUX 2 (ID 11) MUX1 kênh 2 đưa pha vào module đo áp AC (một module cho 3 pha) → DI U_AC (0,01 V). settle_ms theo module (cần chỉnh)."
       }
     }
   },

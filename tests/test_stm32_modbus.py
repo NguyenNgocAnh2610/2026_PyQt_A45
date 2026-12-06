@@ -1,4 +1,4 @@
-"""CPU register contracts (CPUv1.0 default, CPUv1.1 for A45), async native Modbus and UI; no real COM opened."""
+"""CPU register contract (CPUv1.1 grouped map), async native Modbus and UI; no real COM opened."""
 import tempfile
 import time
 import unittest
@@ -8,13 +8,15 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest, QSignalSpy
 from PySide6.QtSerialBus import QModbusDevice
 
-from src.common.stm32 import Stm32RegisterBanks, WriteRegister as WO, ReadRegister as RI, CPU_V10, CPU_V11
+from src.common.stm32 import Stm32RegisterBanks, CPU_V11, CPU_MAPS, DEFAULT_SLAVE, cpu_map_for
 from src.common.serial import SerialSettings
 from src.protocol import (encode_int16, decode_int16, pack_data_t, unpack_data_r,
                           encode_encoder, decode_stm32, stm32_write_words)
 from src.simulator import Stm32Simulator
 from src.communication import SerialConnection
 from tests.test_serial_connection import FakeRtu
+
+W, R = CPU_V11.write_index, CPU_V11.read_index
 
 
 class RegisterCodecTests(unittest.TestCase):
@@ -37,12 +39,10 @@ class RegisterCodecTests(unittest.TestCase):
 
     def test_two_independent_layouts_and_instances(self):
         first, second = Stm32RegisterBanks(), Stm32RegisterBanks()
-        self.assertEqual((len(first.mod_buf_to_write), len(first.mod_buf_to_read)), (29, 30))
-        v11 = Stm32RegisterBanks(CPU_V11)
-        self.assertEqual((len(v11.mod_buf_to_write), len(v11.mod_buf_to_read)), (31, 43))
-        first.mod_buf_to_write[WO.DAC_val] = 777
-        self.assertEqual(first.mod_buf_to_read[RI.ADC0_val], 0)
-        self.assertEqual(second.mod_buf_to_write[WO.DAC_val], 0)
+        self.assertEqual((len(first.mod_buf_to_write), len(first.mod_buf_to_read)), (40, 54))
+        first.mod_buf_to_write[W('DAC_val')] = 777
+        self.assertEqual(first.mod_buf_to_read[R('ADC0_val')], 0)
+        self.assertEqual(second.mod_buf_to_write[W('DAC_val')], 0)
         self.assertFalse(first.read_valid)
 
     def test_signed_boundaries_and_reject_bad_words(self):
@@ -51,10 +51,11 @@ class RegisterCodecTests(unittest.TestCase):
         for value in (-32769, 32768, True, 1.2):
             with self.assertRaises(ValueError):
                 encode_int16(value)
-        for address, values in ((0, [1]), (28, [1, 2]), (1, []), (1, [-1]), (1, [65536])):
+        for address, values in ((0, [1]), (39, [1, 2]), (1, []), (1, [-1]), (1, [65536])):
             with self.assertRaises(ValueError):
                 stm32_write_words(address, values)
-        self.assertEqual(stm32_write_words(WO.DAC_val, [65535]), [65535])
+        self.assertEqual(stm32_write_words(W('DAC_val'), [65535]), [65535])
+        self.assertEqual(stm32_write_words(39, [1]), [1])
 
     def test_peripheral_byte_order_length_and_zeros(self):
         words = pack_data_t(bytes.fromhex('11 22 00 44 55'))
@@ -71,39 +72,50 @@ class RegisterCodecTests(unittest.TestCase):
         self.assertEqual(values['encoder_count'], -123)
         self.assertEqual(values['din_levels'], [1] * 10)
         self.assertIsNone(values['received_length'])
-        words[RI.Ohm_val] = 0xFFFF
+        words[R('Ohm_val')] = 0xFFFF
         self.assertIsNone(decode_stm32(words)['resistance_ohms'])
-        self.assertEqual(decode_stm32(words)['received']['DataR'][:9], b'STM32 SIM')
+        self.assertEqual(decode_stm32(words)['received']['DataR1'][:9], b'STM32 SIM')
 
     def test_cpu_v11_map_matches_firmware_sources(self):
-        # CPUv1.1 For DK_QDT System_Register.h: Matrix[2] at 18–19, CDT at 20,
-        # DataT[10] at 21–30; DI DataR1[5]/DataR2[5]/DataR3[8]/DataR4[5] at 20–42.
-        self.assertEqual([CPU_V11.write_index(n) for n in ('Matrix0', 'Matrix1', 'CDT', 'DataT0', 'DataT9')],
-                         [18, 19, 20, 21, 30])
-        self.assertEqual(CPU_V10.write_index('CDT'), 18)
-        for name in ('Mode', 'DAC_val', 'MUX', 'Power', 'DataO5'):  # Common 0–17 layout.
-            self.assertEqual(CPU_V11.write_index(name), CPU_V10.write_index(name))
-        self.assertEqual([CPU_V11.read_index(n) for n in ('CDN', 'DataR1_0', 'DataR3_0', 'DataR4_4')], [19, 20, 30, 42])
-        self.assertIn('Matrix0', CPU_V11.bench_writable)
+        # PM_STM32 CPUv1.1 For DK_QDT, Inc/System_Register.h (grouped map 2026-11-25).
+        self.assertEqual([CPU_V11.write_index(n) for n in ('Mode', 'DAC_val', 'MUX', 'MUX4', 'Power', 'DataO1',
+                                                           'DataO5', 'Matrix0', 'Matrix4_1', 'CDT', 'DataT9')],
+                         [1, 7, 11, 14, 15, 16, 20, 21, 28, 29, 39])
+        self.assertEqual([CPU_V11.read_index(n) for n in ('ADC3_val', 'Ohm_val', 'I_AC', 'U_AC', 'MeasValid',
+                                                          'Cnt_U_AC', 'DIN', 'DataI1', 'CDN', 'DataR1_0',
+                                                          'DataR3_0', 'DataR4_4', 'BoardErr', 'BootId')],
+                         [10, 12, 13, 15, 16, 19, 20, 21, 26, 27, 37, 49, 50, 53])
+        self.assertTrue({'Matrix0', 'Matrix4_1', 'MUX2', 'MUX4'} <= CPU_V11.bench_writable)
         self.assertNotIn('CDT', CPU_V11.bench_writable)
+        self.assertNotIn('DataO1', CPU_V11.bench_writable)
         sim = Stm32Simulator(cpu_map=CPU_V11)
         decoded = decode_stm32(sim.mod_buf_to_read, CPU_V11)
         self.assertEqual(list(decoded['received']), ['DataR1', 'DataR2', 'DataR3', 'DataR4'])
         self.assertEqual(decoded['adc_volts'][0], 12.34)
+        self.assertEqual(decoded['din_levels'], [1] * 10)  # DIN at 20, decoded by name.
+        self.assertEqual(decoded['status']['BootId'], sim.boot_id)
         with self.assertRaises(ValueError):
-            decode_stm32(sim.mod_buf_to_read)  # A v1.1 DI bank is not a v1.0 bank.
+            decode_stm32(sim.mod_buf_to_read[:30])  # A bank of another size is rejected.
+
+    def test_only_cpu_v11_is_supported(self):
+        # CPUv1.0 firmware retired 2026-12-06: its map is gone, naming it is an error.
+        self.assertEqual(list(CPU_MAPS), ['CPUv1.1'])
+        self.assertIs(cpu_map_for({}), CPU_V11)
+        self.assertEqual(DEFAULT_SLAVE, 11)
+        with self.assertRaises(ValueError):
+            cpu_map_for({'cpu_map': 'CPUv1.0'})
 
     def test_simulator_does_not_echo_outputs_and_consumes_encoder_once(self):
         sim = Stm32Simulator()
-        sim.write(9, 7, [333])
-        self.assertEqual(sim.read(9)[6], 1234)
-        sim.write(9, 1, [1])
-        sim.write(9, 13, encode_encoder(8, 100))
-        self.assertEqual(sim.mod_buf_to_write[13:15], [0, 0])
+        sim.write(11, W('DAC_val'), [333])
+        self.assertEqual(sim.read(11)[R('ADC0_val') - 1], 1234)
+        sim.write(11, W('Mode'), [1])
+        sim.write(11, W('DataO1'), encode_encoder(8, 100))
+        self.assertEqual(sim.mod_buf_to_write[W('DataO1'):W('DataO2') + 1], [0, 0])
         for _ in range(5):
-            sim.read(9)
+            sim.read(11)
         self.assertEqual(sim.encoder_triggers, 1)
-        self.assertEqual(sim.read(9)[0], 0)  # Mode DI is not a DO readback.
+        self.assertEqual(sim.read(11)[0], 0)  # Mode DI is not a DO readback.
         for period in (0, 2, 5, 16384):
             with self.assertRaises(ValueError):
                 encode_encoder(period, 10)
@@ -245,7 +257,7 @@ class Stm32BackendTests(unittest.TestCase):
         # Opening a Modbus RTU port first verifies the CPU with one FC03 (no write).
         QTest.qWait(20)  # The runner sequence never completes inside the caller.
         verify = b.device.serial_connection.reply
-        self.assertEqual((verify.slave, verify.unit.startAddress(), verify.unit.valueCount()), (11, 1, 42))
+        self.assertEqual((verify.slave, verify.unit.startAddress(), verify.unit.valueCount()), (11, 1, 53))
         self.assertEqual(b.connection, 'Đang xác minh STM32 thật')
         with self.assertRaises(ValueError):
             b.request_stm32(simulation=False)  # One transaction at a time.
@@ -253,7 +265,7 @@ class Stm32BackendTests(unittest.TestCase):
         self.assertEqual(b.connection, 'Sẵn sàng · COM THẬT')
         b.request_stm32(simulation=False)
         reply = b.device.serial_connection.reply
-        self.assertEqual((reply.slave, reply.unit.startAddress(), reply.unit.valueCount()), (11, 1, 42))
+        self.assertEqual((reply.slave, reply.unit.startAddress(), reply.unit.valueCount()), (11, 1, 53))
         reply.unit.setValue(6, 5432)
         reply.finish()
         self.assertEqual(b.stm32.mod_buf_to_read[7], 5432)

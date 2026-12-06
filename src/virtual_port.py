@@ -1,4 +1,4 @@
-"""Virtual COM port to the simulated CPUv1.0 STM32 slave.
+"""Virtual COM port to the simulated STM32 CPU slave.
 
 ``VirtualRtuClient`` stands in for ``QModbusRtuSerialClient`` behind the same
 ``SerialConnection``: the request is turned into real Modbus RTU bytes (slave,

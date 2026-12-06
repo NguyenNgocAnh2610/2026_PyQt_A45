@@ -329,6 +329,11 @@ class AdapterWireTests(unittest.TestCase):
             with patch('src.device.SerialConnection',
                        side_effect=lambda parent: SerialConnection(parent, uart_factory=LoopbackUart)):
                 backend = Backend(storage_dir=folder)
+            # Legacy A45 v1 diagnostics over UART exist only for the mock adapter;
+            # stm32 profiles accept Modbus RTU only.
+            with self.assertRaises(ValueError):
+                backend.connect_serial(SerialSettings('uart', 'COM_TEST', 9600))
+            backend.adapter = 'mock'
             try:
                 backend.connect_serial(SerialSettings('uart', 'COM_TEST', 9600))
                 backend.request_controller(1)

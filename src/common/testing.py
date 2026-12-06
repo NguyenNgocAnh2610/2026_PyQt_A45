@@ -68,8 +68,8 @@ SCENARIOS = {
     "protection": "Lỗi bảo vệ",
     "stop_timeout": "Không xác nhận dừng",
 }
-# CPUv1.0 has no fault flag and no sample timestamp: 'protection'/'stale'
-# cannot be represented on the two-bank runner.
+# The CPU reports no protection fault of the unit and no sample timestamp:
+# 'protection'/'stale' cannot be represented on the two-bank runner.
 STM32_SCENARIOS = {k: v for k, v in SCENARIOS.items() if k not in ("protection", "stale")}
 READY_SIMULATION = "Sẵn sàng · MÔ PHỎNG"
 # Real CPU answered FC03 on the open COM port (stm32 adapter only).

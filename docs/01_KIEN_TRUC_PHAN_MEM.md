@@ -1,5 +1,7 @@
 # Kiến trúc phần mềm và luồng code tổng
 
+> **Cập nhật 2026-11-25 / 2026-12-06:** đã gỡ trang Test Modbus (`modbus_test.py`, `Backend.tool_*`), chế độ UART của thanh kết nối, tự kiểm tra D02/D03 (`loop_probe`), bản đồ CPUv1.0 và `extra_write_registers` (chỉ còn CPUv1.1 gom nhóm). Thêm nguồn giữ qua các bài (`hold_registers`, bài `power`, phase `shutdown`, `Backend.power_off`/`request_disconnect`), input `module`, nhiều thanh ghi MUX, kiểm `BootId`/`ModeEcho` (không xét `BoardErr` từ 2026-12-06) trong `Device._check_status`. Số dòng mã bên dưới là của bản cũ; tìm theo tên hàm.
+
 Tài liệu cho người muốn đọc, sửa và tùy biến phần mềm: thư mục, các tầng, đối tượng nào được tạo khi khởi động, máy trạng thái chạy bài, giao diện cập nhật thế nào và muốn sửa gì thì vào file nào. Chuỗi hàm truyền/nhận Modbus chi tiết ở [03 Luồng Modbus](03_LUONG_MODBUS_TRONG_CODE.md).
 
 Số dòng trong tài liệu (ví dụ `backend.py:1156`) đúng tại ngày viết (2026-11-19); khi mã thay đổi, hãy tìm theo tên hàm.
@@ -33,7 +35,7 @@ src/
   storage.py                Lưu phiên JSON (checkpoint) trong luồng phụ
   common/
     profiles.py             Nạp + kiểm tra profile
-    stm32.py                Bản đồ thanh ghi CPUv1.0 / CPUv1.1 (CpuMap), Stm32RegisterBanks
+    stm32.py                Bản đồ thanh ghi CPUv1.1 gom nhóm (CpuMap, CPU_V11), Stm32RegisterBanks
     testing.py              Hằng số chung: timeout, Result, Sample, Profile, kịch bản
     serial.py               SerialSettings (cổng, baud, parity, timeout)
     models.py               SignalModel cho QML
@@ -43,8 +45,7 @@ src/
     qml/SignalDashboard.qml Bảng tín hiệu
     widgets/
       connection_bar.py     Thanh kết nối (chọn mô phỏng / COM, mở / ngắt)
-      modbus_test.py        Trang "Test Modbus" (điều khiển qua CPU, nhật ký khung)
-      stm32_registers.py    Bảng hai mảng thanh ghi CPU
+      stm32_registers.py    Hộp thoại Hai mảng STM32 (DO/DI theo bản đồ, khung RTU gần nhất)
       manual_input.py       Hộp thoại nhập tay (ví dụ tần số đo bằng oxilo)
       login_page.py, navigation_stack.py, signal_monitor.py
 tests/                      unittest + preview_*.py (xem giao diện không cần phần cứng)
@@ -62,7 +63,7 @@ flowchart TD
     SC2["SerialConnection #2<br/>VirtualRtuClient → COM ảo"]
     SIM["Stm32RtuSlave + Stm32Simulator<br/>(src/simulator.py)"]
     UI -->|"gọi hàm"| BE
-    BE -->|"Signal changed / stm32_changed / tool_changed"| UI
+    BE -->|"Signal changed / stm32_changed"| UI
     BE --> DEV
     DEV --> MAP
     DEV --> SC1
@@ -122,8 +123,6 @@ MainWindow
      │   ├─ bench_image: {địa chỉ DO: word}  ảnh DO mà CPU đã ACK cho bộ chạy bài
      │   └─ communication: Communication  (chỉ đường A45 v1 cũ / adapter mock)
      ├─ stm32: Stm32RegisterBanks  (hai mảng hiển thị trên bảng thanh ghi)
-     ├─ tool: dict                 (trạng thái trang Test Modbus: image, queue, log…)
-     ├─ frame_log: deque(500)      (nhật ký khung TX/RX của cả hai cổng)
      ├─ samples: {tín hiệu: Sample} (số đo mới nhất, dùng để đánh giá)
      ├─ session: dict              (phiên đang chạy, được lưu bởi store)
      └─ store: SessionStore        (ghi JSON trong luồng phụ)
@@ -133,7 +132,7 @@ MainWindow
 
 | File | Đọc ở đâu trong code | Điều khiển |
 |---|---|---|
-| `system.json` | `Profile.system`, `Profile.signals`, `Profile.diagnostics` | Danh sách tín hiệu (id, nhãn, đơn vị, `stale_ms`), bài tự kiểm tra D01/D02, tín hiệu trạng thái. |
+| `system.json` | `Profile.system`, `Profile.signals`, `Profile.diagnostics` | Danh sách tín hiệu (id, nhãn, đơn vị, `stale_ms`), bài tự kiểm tra (A45: chỉ D01), tín hiệu trạng thái. |
 | `1101k.json` | `Profile.target`, `Profile.tests` | 24 bài: các bước (`actions`, `wait_ms`, `checks` với nominal/tolerance), `sequences` chuẩn bị/kết thúc, `dependencies`, `stop_on_fail`. |
 | `hardware.json` | `Profile.hardware` → `Stm32IoMap` | `adapter`, `cpu_map`, `stm32_io`: slave, ánh xạ output (bit/pin), input (ADC/MUX/hệ số), `safe_state`, `break_ms`, `di_update_ms`, liên động. |
 | `mock.json` | `Profile.fixtures` → `Stm32Simulator` | Số đo giả lập theo kích thích (`stm32_cases`), chu kỳ vòng lặp CPU giả lập (`stm32_timing.loop_ms`). |
@@ -205,7 +204,7 @@ stateDiagram-v2
 Cơ chế an toàn trong máy trạng thái:
 
 - **Token:** mỗi lần `_issue()` tạo `self.token` mới, `self.bench_token` mới. Kết quả về mang token cũ thì bị bỏ (`_bench_completed`: `token != self.bench_token → return`).
-- **Hạn chót:** `self.deadline` = 2,5 s + 0,5 s × số giao dịch. Ở phase `*_ack`/`*_confirm` quá hạn thì `_fatal()`.
+- **Hạn chót:** `self.deadline` = 2,5 s + thời gian dự kiến của chuỗi (`Device._plan_seconds`: 0,5 s mỗi giao dịch + mọi lần chờ đã lên kế hoạch: `di_update_ms` + `mux_settle_ms`, `break_ms` giữa hai pha ngắt/đóng, `settle_ms` + 3 s của module). Ở phase `*_ack`/`*_confirm` quá hạn thì `_fatal()`.
 - **`_fatal()`** `backend.py:1353`: hủy chuỗi, ghi ERROR, phiên chuyển `interrupted`. Hàm **không tự ghi an toàn** (vì không biết đường truyền còn tốt không).
 
 Đánh giá: `evaluate(check, sample, now, stale_ms)` `backend.py:26` là hàm thuần. Nó nhận một check và một mẫu đo, trả `(status, reason)`. Muốn đổi cách tính PASS/FAIL thì sửa ở đây (có unit test bao quanh).
@@ -215,7 +214,7 @@ Lưu phiên: mỗi mốc gọi `_checkpoint()` → `SessionStore.save()` ghi JSO
 ## 7. Giao diện cập nhật thế nào
 
 - `Backend.changed` phát khi có bất cứ thay đổi gì. `MainWindow.refresh()` `main_window.py:517` đọc lại thuộc tính của backend và vẽ lại.
-- `Backend.stm32_changed` → bảng thanh ghi. `Backend.tool_changed` → trang Test Modbus. `Backend.manual_input_changed` → mở/đóng hộp thoại nhập tay.
+- `Backend.stm32_changed` → bảng thanh ghi. `Backend.manual_input_changed` → mở/đóng hộp thoại nhập tay.
 - Widget chỉ gọi `setText`/`setEnabled` khi giá trị thực sự đổi. Làm vậy để giao diện không nháy khi tự đọc 500 ms.
 
 Muốn thêm một ô hiển thị: đọc thuộc tính backend trong `refresh()` của widget. Đừng tự giữ bản sao trạng thái trong widget.
@@ -226,7 +225,7 @@ Sơ đồ tầng ở mục 2. Bảng dưới cho biết mỗi loại dữ liệu
 
 | Thành phần trong code | Vị trí lưu trữ / Lớp phụ trách | Vai trò cụ thể |
 |---|---|---|
-| **Trạng thái 2 mảng trên UI** | `backend.stm32` (`Stm32RegisterBanks` tại `src/common/stm32.py`, khởi tạo ở `src/backend.py`) | - `mod_buf_to_write` (list `write_count` `uint16`; A45: 31): lưu **bản nháp** các ô chuẩn bị ghi.<br>- `staged` (`set`): ghi nhận những địa chỉ người dùng đã sửa trên bản nháp.<br>- `mod_buf_to_read` (list `read_count` `uint16`; A45: 43): lưu kết quả lần đọc `FC03` hợp lệ gần nhất.<br>- `read_valid`, `received_at`, `last_ack`: quản lý tính hợp lệ, thời điểm nhận và biên nhận ACK. |
+| **Trạng thái 2 mảng trên UI** | `backend.stm32` (`Stm32RegisterBanks` tại `src/common/stm32.py`, khởi tạo ở `src/backend.py`) | - `mod_buf_to_write` (list `write_count` `uint16`; CPUv1.1: 40): lưu **bản nháp** các ô chuẩn bị ghi.<br>- `staged` (`set`): ghi nhận những địa chỉ người dùng đã sửa trên bản nháp.<br>- `mod_buf_to_read` (list `read_count` `uint16`; CPUv1.1: 54): lưu kết quả lần đọc `FC03` hợp lệ gần nhất.<br>- `read_valid`, `received_at`, `last_ack`: quản lý tính hợp lệ, thời điểm nhận và biên nhận ACK. |
 | **Ảnh thanh ghi DO của bộ chạy bài** | `device.bench_image` (`dict {address: uint16}` tại `src/device.py`) | Lưu các thanh ghi DO mà MCU đã ACK trong bài đo đang chạy. Bước kế tiếp chỉ gửi những thanh ghi có giá trị thay đổi so với `bench_image` (`Stm32IoMap.writes()`). Nếu ghi lỗi/hủy, địa chỉ đó bị xóa khỏi `bench_image` (`_forget_write()`). |
 | **Ánh xạ Tín hiệu ↔ Thanh ghi** | `device.io_map` (`Stm32IoMap` tại `src/protocol.py`, nạp từ `stm32_io` trong `configs/a45/hardware.json`) | Dịch các lệnh nghiệp vụ (`dc_27v`, `set_40`...) thành bật/tắt bit (output `bit`), chọn một đầu vào bo matrix cho mỗi chân (output `pin`) hoặc tính mã `DAC_val`; dịch số đo từ thanh ghi `ADC` + kênh `MUX` sang đơn vị vật lý (`V`, `A`...). |
 | **Cổng Serial & Khung RTU** | `device.serial_connection` (COM thật) và `device.virtual_connection` (COM ảo), cùng lớp `SerialConnection` tại `src/communication.py` | Thực thi `read_registers()` (`FC03`) và `write_registers()` (`FC06`/`FC16`), quản lý timer `deadline`, đóng cổng khi lỗi/timeout, phát `frame_logged` (khung TX/RX dựng lại từ PDU). |
@@ -238,12 +237,11 @@ Sơ đồ tầng ở mục 2. Bảng dưới cho biết mỗi loại dữ liệu
 | Thêm / đổi bài kiểm tra, dung sai, thời gian chờ | `configs/a45/1101k.json` |
 | Đổi bit rơ-le, kênh MUX, hệ số ADC, slave ID | `configs/a45/hardware.json → stm32_io` |
 | Đổi số đo giả lập | `configs/a45/mock.json` |
-| Thêm thanh ghi firmware mới | `CpuMap` trong `src/common/stm32.py` (hoặc `extra_write_registers` trong profile) |
+| Thêm thanh ghi firmware mới | `CpuMap` trong `src/common/stm32.py` cùng lúc với firmware CPU ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 7) |
 | Đổi cách tính PASS/FAIL | `evaluate()` trong `src/backend.py` |
 | Đổi thứ tự các pha của một bài | `Backend._tick()`, `_issue_stm32()` |
 | Đổi cách một bước được ghi xuống (ngắt trước đóng sau, thứ tự) | `Device.bench_*`, `Device._bench_step()`, `Stm32IoMap.phases/writes` |
 | Đổi cách giải mã số đo | `Stm32IoMap.decode()` |
 | Đổi timeout, baud mặc định | `src/common/testing.py`, `hardware.json → serial`, hộp Chi tiết kết nối |
-| Thêm nút / ô trên trang Test Modbus | `src/ui/widgets/modbus_test.py` (gọi hàm `Backend.tool_*`) |
-| Thêm hàm điều khiển cho nút đó | `Backend.tool_*` trong `src/backend.py` |
+| Đổi hộp thoại Hai mảng STM32 (đọc/ghi thô, tự đọc) | `src/ui/widgets/stm32_registers.py` (gọi `Backend.stage_stm32` / `request_stm32`) |
 | Giao diện, màu, font | `assets/styles/*.qss` |

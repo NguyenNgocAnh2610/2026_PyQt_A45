@@ -136,8 +136,8 @@
     "* Đo điện áp ra tại chân ra 49XP1 U= ±8±0,2 V "
   ],
   "limitations": [
-    "Bộ chạy bài ghi/đọc hai mảng STM32 (giả lập mức thanh ghi); ánh xạ thanh ghi, trình tự nguồn và thời gian ổn định là GIẢ ĐỊNH, chưa xác minh phần cứng.",
-    "Ánh xạ phần cứng là bảng phân bổ để đi dây (2026-11-18), chưa xác minh; bo matrix 2 cần sửa firmware CPU.",
+    "Ánh xạ phần cứng theo bảng phân bổ 2026-11-25 (Yeu cau gia thu.md mục 9), đánh dấu verified theo yêu cầu người dùng để chạy trên mạch thật; người dùng tự đo kiểm khi đi dây.",
+    "Nguồn AC 22 V (3 pha) và DC +27/+15/−15 V bật ở P01, P02 rồi giữ suốt P03–P24; ±12 V, ±5 V luôn cấp cho CPU/bo con, không qua rơ-le.",
     "Tần số 3 pha nhập tay từ oxilo; bỏ trống thì ghi giá trị danh định kèm nhãn \"mặc định, chưa đo\"."
   ],
   "tests": [
@@ -149,13 +149,13 @@
       "source": "Tham số 1",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "none",
+      "preparation": "power_off",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
         {
           "id": "S01",
-          "title": "Bật rơ-le 1: ~36 V / 1000 Hz; đo dòng khởi động sau 1 s",
+          "title": "Đóng 3 rơ-le ~36 V / 1000 Hz (pha A/B/C); đo dòng khởi động sau 1 s",
           "capability": "stimulate_measure",
           "actions": [
             {
@@ -187,7 +187,7 @@
         },
         {
           "id": "S03",
-          "title": "Ngắt rơ-le 1, bật rơ-le 2: ~22 V; đo pha A/B/C, tần số và dòng",
+          "title": "Nhả 3 rơ-le 36 V, đóng 3 rơ-le ~22 V (giữ cho các bài sau); đo áp từng pha, tần số và dòng",
           "capability": "stimulate_measure",
           "actions": [
             {
@@ -251,7 +251,8 @@
           "issues": []
         }
       ],
-      "stop_on_fail": true
+      "stop_on_fail": true,
+      "power": "establish"
     },
     {
       "id": "P02",
@@ -267,7 +268,7 @@
       "steps": [
         {
           "id": "S01",
-          "title": "Cấp +27 V, ±15 V, ±12 V, ±5 V (mỗi cực một rơ-le); đo dòng",
+          "title": "Cấp +27 V, ±15 V (giữ cho các bài sau; ±12 V, ±5 V luôn cấp); đo dòng nguồn +27 V",
           "capability": "stimulate_measure",
           "actions": [
             {
@@ -280,22 +281,6 @@
             },
             {
               "signal": "dc_15v_neg",
-              "value": 1
-            },
-            {
-              "signal": "dc_12v_pos",
-              "value": 1
-            },
-            {
-              "signal": "dc_12v_neg",
-              "value": 1
-            },
-            {
-              "signal": "dc_5v_pos",
-              "value": 1
-            },
-            {
-              "signal": "dc_5v_neg",
               "value": 1
             }
           ],
@@ -312,7 +297,8 @@
           "issues": []
         }
       ],
-      "stop_on_fail": true
+      "stop_on_fail": true,
+      "power": "establish"
     },
     {
       "id": "P03",
@@ -322,7 +308,7 @@
       "source": "Tham số 3",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -355,7 +341,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P04",
@@ -365,7 +352,7 @@
       "source": "Tham số 4",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -413,7 +400,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P05",
@@ -423,7 +411,7 @@
       "source": "Tham số 5",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -471,7 +459,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P06",
@@ -481,7 +470,7 @@
       "source": "Tham số 6",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -529,7 +518,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P07",
@@ -539,7 +529,7 @@
       "source": "Tham số 7",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -587,7 +577,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P08",
@@ -597,7 +588,7 @@
       "source": "Tham số 8",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -645,7 +636,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P09",
@@ -655,7 +647,7 @@
       "source": "Tham số 9",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -703,7 +695,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P10",
@@ -713,7 +706,7 @@
       "source": "Tham số 10",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -769,7 +762,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P11",
@@ -779,7 +773,7 @@
       "source": "Tham số 11",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -835,7 +829,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P12",
@@ -845,7 +840,7 @@
       "source": "Tham số 12",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -902,7 +897,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P13",
@@ -912,7 +908,7 @@
       "source": "Tham số 13",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -938,7 +934,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P14",
@@ -948,7 +945,7 @@
       "source": "Tham số 14",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -974,7 +971,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P15",
@@ -984,7 +982,7 @@
       "source": "Tham số 15",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1032,7 +1030,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P16",
@@ -1042,7 +1041,7 @@
       "source": "Tham số 16",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1093,7 +1092,8 @@
       ],
       "notes": [
         "BT-04: giữ đo 26XP1 đúng tài liệu (người dùng 2026-11-18); còn nghi vấn vì P14 dùng 25XP1."
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P17",
@@ -1103,7 +1103,7 @@
       "source": "Tham số 17",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1152,7 +1152,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P18",
@@ -1162,7 +1163,7 @@
       "source": "Tham số 18",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1213,7 +1214,8 @@
       ],
       "notes": [
         "BT-06: giữ −0,3 V đúng tài liệu (P17 dùng ±0,4 V)."
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P19",
@@ -1223,7 +1225,7 @@
       "source": "Tham số 19",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all",
+      "preparation": "none",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1293,7 +1295,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P20",
@@ -1303,7 +1306,7 @@
       "source": "Tham số 20",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all_section_v",
+      "preparation": "section_v",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1331,7 +1334,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P21",
@@ -1341,7 +1345,7 @@
       "source": "Tham số 21",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all_section_v",
+      "preparation": "section_v",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1395,7 +1399,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P22",
@@ -1405,7 +1410,7 @@
       "source": "Tham số 22",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all_section_v",
+      "preparation": "section_v",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1439,7 +1444,8 @@
           ],
           "issues": []
         }
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P23",
@@ -1449,7 +1455,7 @@
       "source": "Tham số 23",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all_section_v",
+      "preparation": "section_v",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1479,7 +1485,8 @@
       ],
       "notes": [
         "BT-11: P23 ghi \"không có CX3\" nhưng vẫn cấp 5 V vào 13XP1; giữ nguyên văn theo người dùng, còn nghi vấn."
-      ]
+      ],
+      "power": "require"
     },
     {
       "id": "P24",
@@ -1489,7 +1496,7 @@
       "source": "Tham số 24",
       "dependencies": [],
       "independence": "mock_only",
-      "preparation": "power_all_section_v",
+      "preparation": "section_v",
       "cleanup": "safe_state",
       "issues": [],
       "steps": [
@@ -1519,90 +1526,43 @@
       ],
       "notes": [
         "BT-11: P23 ghi \"không có CX3\" nhưng vẫn cấp 5 V vào 13XP1; giữ nguyên văn theo người dùng, còn nghi vấn."
-      ]
+      ],
+      "power": "require"
     }
   ],
   "sequences": {
     "none": {
-      "basis": "Không có thao tác chuẩn bị.",
+      "basis": "Không thao tác thêm.",
       "actions": []
     },
     "safe_state": {
-      "basis": "Chỉ đưa về hardware.stm32_io.safe_state (giả định an toàn, chưa xác minh).",
+      "basis": "Trạng thái an toàn trong hardware.json (giữ nguồn nếu bài dùng nguồn giữ).",
       "actions": []
     },
-    "power_all": {
-      "basis": "GIẢ ĐỊNH: khối được cấp AC ~22 V/1000 Hz (chế độ làm việc sau khởi động, P01) và DC +27, ±15, ±12, ±5 V (mỗi cực một rơ-le) trước khi kích thích. Cấp đồng thời (AT-01).",
+    "power_off": {
+      "basis": "Người dùng 2026-11-25: P01 khởi động từ nguồn tắt (cấp 36 V rồi 22 V); ngắt mọi nguồn đang giữ trước.",
       "actions": [
         {
           "signal": "ac_22v",
-          "value": 1
+          "value": 0
         },
         {
           "signal": "dc_27v",
-          "value": 1
+          "value": 0
         },
         {
           "signal": "dc_15v_pos",
-          "value": 1
+          "value": 0
         },
         {
           "signal": "dc_15v_neg",
-          "value": 1
-        },
-        {
-          "signal": "dc_12v_pos",
-          "value": 1
-        },
-        {
-          "signal": "dc_12v_neg",
-          "value": 1
-        },
-        {
-          "signal": "dc_5v_pos",
-          "value": 1
-        },
-        {
-          "signal": "dc_5v_neg",
-          "value": 1
+          "value": 0
         }
       ]
     },
-    "power_all_section_v": {
-      "basis": "Như power_all, cộng điều kiện chung mục V áp lại cho từng bài (BT-07): 27V-KOM vào 4XP1, mức 0 (nối đất) vào 40/41/42XP1.",
+    "section_v": {
+      "basis": "Tài liệu mục V: lệnh 27V-KOM vào 4XP1, mức 0 vào 40/41/42XP1; nguồn AC 22 V và DC đang giữ từ P01, P02.",
       "actions": [
-        {
-          "signal": "ac_22v",
-          "value": 1
-        },
-        {
-          "signal": "dc_27v",
-          "value": 1
-        },
-        {
-          "signal": "dc_15v_pos",
-          "value": 1
-        },
-        {
-          "signal": "dc_15v_neg",
-          "value": 1
-        },
-        {
-          "signal": "dc_12v_pos",
-          "value": 1
-        },
-        {
-          "signal": "dc_12v_neg",
-          "value": 1
-        },
-        {
-          "signal": "dc_5v_pos",
-          "value": 1
-        },
-        {
-          "signal": "dc_5v_neg",
-          "value": 1
-        },
         {
           "signal": "set_4",
           "value": 27

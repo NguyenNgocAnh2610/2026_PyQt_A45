@@ -21,7 +21,6 @@ from src.ui.widgets.connection_bar import ConnectionBar
 from src.ui.widgets.signal_monitor import SignalMonitor
 from src.ui.widgets.navigation_stack import NavigationStack
 from src.ui.widgets.manual_input import ManualInputDialog
-from src.ui.widgets.modbus_test import ModbusTestPage
 from src.common.testing import READY_REAL
 
 
@@ -134,9 +133,8 @@ class MainWindow(QMainWindow):
             2: ('Tổng quan', 'Không gian tổng quan hệ thống'),
             3: ('Lịch sử', 'Không gian tra cứu phiên kiểm tra'),
             4: ('In / Xuất file', 'Không gian báo cáo và xuất dữ liệu'),
-            5: ('Test Modbus', 'Giao tiếp CPU · Điều khiển bo con · Đọc giá trị'),
         }
-        for text, page in [('⌂  Tổng quan', 2), ('▣  Kiểm tra', 0), ('⇄  Test Modbus', 5), ('◷  Lịch sử', 3),
+        for text, page in [('⌂  Tổng quan', 2), ('▣  Kiểm tra', 0), ('◷  Lịch sử', 3),
                            ('▤  In / Xuất file', 4), ('⚙  Cài đặt', 1)]:
             button = QPushButton(text)
             button.setCheckable(True)
@@ -161,8 +159,6 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._settings())
         for index in (2, 3, 4):
             self.pages.addWidget(self._placeholder(self.page_titles[index][0]))
-        self.modbus_page = ModbusTestPage(self.backend)
-        self.pages.addWidget(self.modbus_page)
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
         self._navigate(0)
@@ -213,6 +209,19 @@ class MainWindow(QMainWindow):
             button.setCursor(Qt.PointingHandCursor)
             actions.addWidget(button)
         content.addLayout(actions)
+        power = QHBoxLayout()
+        self.power_label = QLabel()
+        self.power_label.setObjectName('powerStatus')
+        self.power_label.setWordWrap(True)
+        self.power_label.setToolTip('Trạng thái rơ-le nguồn theo lệnh CPU đã nhận (ACK); không phải số đo.')
+        power.addWidget(self.power_label, 1)
+        self.power_button = QPushButton('⏻  Ngắt nguồn')
+        self.power_button.setObjectName('powerOffButton')
+        self.power_button.setCursor(Qt.PointingHandCursor)
+        self.power_button.setToolTip('Ghi trạng thái an toàn toàn bộ: nhả mọi rơ-le nguồn và tín hiệu.')
+        self.power_button.clicked.connect(self._power_off)
+        power.addWidget(self.power_button)
+        content.addLayout(power)
         layout.addWidget(config)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -343,7 +352,10 @@ class MainWindow(QMainWindow):
             self.speed_combo.addItem(f'×{speed:g} — mô phỏng', speed)
         self.speed_combo.currentIndexChanged.connect(lambda: self.backend.configure(time_scale=self.speed_combo.currentData()))
         form.addRow('Tốc độ thời gian', self.speed_combo)
-        hardware = QLabel('Modbus RTU thật: CHƯA KHẢ DỤNG\nChưa có bảng thanh ghi và trình tự phần cứng đã xác minh.')
+        hardware = QLabel('Modbus RTU thật: chọn "Modbus RTU" trên thanh kết nối. Bản đồ thanh ghi '
+                          f'{self.backend.cpu_map.name} phải khớp firmware CPU đang nạp.\n'
+                          'Nguồn bật ở P01/P02 được giữ qua các bài; ngắt khi hết lượt, Dừng, Ngắt nguồn, '
+                          'ngắt kết nối hoặc đóng ứng dụng.')
         hardware.setWordWrap(True)
         form.addRow('Phần cứng', hardware)
         for label, value in [('Cấu hình đang dùng', self.backend.profile.path), ('Lưu phiên mô phỏng', self.backend.store.folder)]:
@@ -418,8 +430,8 @@ class MainWindow(QMainWindow):
             blockers = self.backend.real_run_blockers()
             if blockers:
                 self._notify('Chưa được chạy trên mạch thật',
-                             'Bài đo thật chỉ chạy khi mọi ánh xạ đã đo kiểm ("verified") và tự kiểm tra D02 đạt '
-                             '(AGENTS.md).\n\n' + '\n'.join(f'• {b}' for b in blockers[:12])
+                             'Bài đo thật chỉ chạy khi mọi ánh xạ phần cứng là "verified" (hardware.json).\n\n'
+                             + '\n'.join(f'• {b}' for b in blockers[:12])
                              + (f'\n… và {len(blockers) - 12} mục khác' if len(blockers) > 12 else ''))
                 return
             answer = QMessageBox.warning(
@@ -470,6 +482,16 @@ class MainWindow(QMainWindow):
     def _new_session(self):
         if not self.backend.new_session():
             self._notify('Chưa thể tạo phiên mới', self.backend.message)
+
+    def _power_off(self):
+        if self.backend.connection == READY_REAL or not self.connection_bar.simulation_selected:
+            answer = QMessageBox.question(
+                self, 'Ngắt nguồn', 'Ghi trạng thái an toàn toàn bộ xuống CPU (nhả mọi rơ-le nguồn và tín hiệu)?',
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if answer != QMessageBox.Yes:
+                return
+        if not self.backend.power_off():
+            self._notify('Chưa ngắt được nguồn', self.backend.message)
 
     def _notify(self, title, text):
         key = (title, text)
@@ -552,6 +574,15 @@ class MainWindow(QMainWindow):
         if self.running_label.property('state') != banner:
             set_state(self.running_label, banner)
         self.new_button.setEnabled(not b.busy and not b.store.busy)
+        rows = getattr(b, 'power_status', [])
+        ready = getattr(b, 'power_ready', False)
+        text = (('Nguồn (đủ cho bài đo)' if ready else 'Nguồn') + ' · lệnh CPU đã nhận: '
+                + ' · '.join(f'{label.replace("Lệnh nguồn ", "")}: {state}' for label, state in rows)) if rows else ''
+        if self.power_label.text() != text:
+            self.power_label.setText(text)
+        self.power_label.setVisible(bool(rows))
+        self.power_button.setVisible(bool(rows))
+        self.power_button.setEnabled(bool(getattr(b, 'can_power_off', False)))
         self.mode_combo.setEnabled(not b.busy and b.session is None)
         self.serial_edit.setEnabled(not b.busy and b.session is None and b.mode != Mode.SELF)
         self.target_combo.setEnabled(not b.busy and b.session is None and b.mode != Mode.SELF)

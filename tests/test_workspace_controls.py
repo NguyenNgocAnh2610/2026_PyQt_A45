@@ -96,9 +96,9 @@ class WorkspaceControlsTests(unittest.TestCase):
         self.bar.toggle.click()
         self.assertEqual(len(self.backend.calls), 2)
 
-    def test_uart_opens_selected_port_and_locks_settings_until_disconnect(self):
-        self.bar.adapter.setCurrentIndex(self.bar.adapter.findData('uart'))
-        self.assertFalse(self.bar.slave.isVisible())
+    def test_rtu_port_opens_selected_port_and_locks_settings_until_disconnect(self):
+        self.assertEqual([self.bar.adapter.itemData(i) for i in range(self.bar.adapter.count())], ['mock', 'rtu'])
+        self.bar.adapter.setCurrentIndex(self.bar.adapter.findData('rtu'))
         self.assertEqual(self.bar.adapter.maxVisibleItems(), 8)
         self.assertEqual(self.bar.port.maxVisibleItems(), 8)
         notices = QSignalSpy(self.bar.notice)
@@ -108,7 +108,7 @@ class WorkspaceControlsTests(unittest.TestCase):
         self.bar.baud.setCurrentIndex(1)
         self.bar.toggle.click()
         self.assertEqual(notices.count(), 1)
-        self.assertEqual(self.backend.calls[0].adapter, 'uart')
+        self.assertEqual(self.backend.calls[0].adapter, 'rtu')
         self.assertEqual(self.backend.calls[0].port, 'COM7')
         self.assertEqual(self.backend.calls[0].framing, '8N1')
         self.assertEqual(self.bar.status.text(), 'Đã mở COM7')
@@ -150,12 +150,12 @@ class WorkspaceControlsTests(unittest.TestCase):
         self.assertFalse(dialog.read_button.isEnabled())
         self.assertTrue(self.bar.toggle.isEnabled())
 
-    def test_connection_dropdown_shows_uart_without_clipping(self):
+    def test_connection_dropdown_shows_rtu_without_clipping(self):
         self.bar.show()
         self.bar.adapter.showPopup()
         QTest.qWait(50)
         view = self.bar.adapter.view()
-        rect = view.visualRect(view.model().index(2, 0))
+        rect = view.visualRect(view.model().index(1, 0))
         self.assertTrue(view.viewport().rect().contains(rect))
         self.bar.adapter.hidePopup()
 
@@ -312,9 +312,9 @@ class WorkspaceControlsTests(unittest.TestCase):
                     QTest.qWait(20)
                 self.assertFalse(backend.busy)
                 self.assertEqual(window.start_button.property('state'), 'idle')
-                window.connection_bar.adapter.setCurrentIndex(2)
-                self.assertEqual(window.mode_badge.text(), 'UART')
-                self.assertIn('UART', window.windowTitle())
+                window.connection_bar.adapter.setCurrentIndex(1)
+                self.assertEqual(window.mode_badge.text(), 'MODBUS RTU')
+                self.assertIn('MODBUS RTU', window.windowTitle())
                 self.assertIn('MÔ PHỎNG', window.monitor.source_label.text())
             finally:
                 for box in list(window._messages.values()):

@@ -107,6 +107,7 @@ Quy ước chung:
 | `preparation`, `cleanup` | Adapter `stm32`: ID trong `sequences`. Adapter `mock`: `mock_baseline` / `mock_safe` |
 | `issues` | Điểm chưa chốt; có issue ở bài hoặc bước → **BLOCKED**, không gửi lệnh |
 | `stop_on_fail` | Tùy chọn (`true`/`false`). Bài FAIL thì về an toàn rồi **dừng cả lượt** (dùng cho bài nguồn P01/P02) |
+| `power` | Tùy chọn (adapter `stm32`). `establish`: bài bật nguồn và **giữ** sau khi PASS (A45: P01, P02); `require`: chỉ chạy khi mọi bài `establish` đã PASS và nguồn còn giữ, nếu không → BLOCKED. Không khai báo: bài bắt đầu và kết thúc bằng an toàn toàn bộ (ngắt nguồn) |
 | `notes` | Tùy chọn. Ghi chú tự do (ví dụ điểm còn nghi vấn nhưng người dùng giữ đúng tài liệu) |
 | `steps` | Danh sách bước |
 
@@ -144,7 +145,7 @@ vào phiên; không đổi timeout giao dịch.
 | Trường | Ý nghĩa |
 |---|---|
 | `adapter` | `stm32`: bộ chạy bài ghi/đọc hai mảng STM32. `mock`: khung A45 v1 cũ |
-| `cpu_map` | Bản đồ thanh ghi của firmware CPU: `CPUv1.0` (mặc định) hoặc `CPUv1.1` (A45, có `Matrix0/1` ở index 18–19, `CDT` ở 20, DI 1–42). Danh sách trong `src/common/stm32.py` → `CPU_MAPS` |
+| `cpu_map` | Bản đồ thanh ghi của firmware CPU. Chỉ còn `CPUv1.1` (mặc định khi bỏ trống): bản đồ gom nhóm 2026-11-25, DO 40 / DI 54 word ([02 Giao thức](02_GIAO_THUC_MODBUS.md) mục 3). `CPUv1.0` đã bỏ ngày 2026-12-06: profile ghi `CPUv1.0` bị báo lỗi khi nạp. Danh sách trong `src/common/stm32.py` → `CPU_MAPS` |
 | `production_ready` | Bắt buộc `false`: profile chưa được phê duyệt toàn bộ. Chạy bài trên mạch thật mở **từng bài** khi mọi ánh xạ bài dùng là `verified` (xem `stm32_io` → `status`) |
 | `capabilities` | Loại thao tác bước được dùng |
 | `serial` | Gợi ý cổng/baud/parity/stop/slave cho chẩn đoán |
@@ -156,9 +157,8 @@ vào phiên; không đổi timeout giao dịch.
 
 ```json
 "stm32_io": {
-  "slave": 11, "mux_register": "MUX", "mux_settle_ms": 20, "di_update_ms": 150, "break_ms": 150,
+  "slave": 11, "mux_registers": ["MUX", "MUX2", "MUX3", "MUX4"], "mux_settle_ms": 20, "di_update_ms": 300, "break_ms": 300, "hold_registers": ["Power"],
   "mux_layout": {"banks": 2, "bank_bits": 8, "channels": 32, "idle_channel": 31},
-  "extra_write_registers": {"Matrix2_0": 31, "Matrix2_1": 32},
   "session":    {"Mode": 1, "Plan": 2},
   "safe_state": {"DAC_val": 0, "DOUT": 0, "MUX": 7967, "Power": 0, "Matrix0": 0, "Matrix1": 0,
                  "Matrix2_0": 0, "Matrix2_1": 0},
@@ -179,7 +179,8 @@ vào phiên; không đổi timeout giao dịch.
     "xp1_50":    {"kind": "adc", "register": "ADC3_val", "signed": true, "scale": 0.01, "offset": 0,
                   "mux": 8, "mux_bank": 0, "status": "assumed"},
     "hz_A":      {"kind": "manual", "prompt": "Tần số pha A đo trên oxilo", "status": "assumed"},
-    "diag_loop": {"kind": "loop_probe", "duration_ms": 2000, "poll_ms": 10, "status": "assumed"},
+    "ac_A":      {"kind": "module", "register": "U_AC", "signed": true, "scale": 0.01, "valid_bit": 2,
+                  "counter": "Cnt_U_AC", "settle_ms": 500, "mux_register": "MUX2", "mux": 0, "status": "verified"},
     "ready":     {"kind": "link", "status": "assumed"}
   }
 }
@@ -190,24 +191,24 @@ vào phiên; không đổi timeout giao dịch.
 | `slave` | 1–247 |
 | `session` | Ghi đầu mỗi bài; bắt buộc `"Mode": 1` |
 | `safe_state` | Giá trị an toàn cho **mọi** thanh ghi mà output dùng. `MUX` phải bằng word "mọi bank ở `idle_channel`" |
-| `mux_register`, `mux_settle_ms` | Thanh ghi chọn kênh đo; thời gian ổn định analog sau khi đổi kênh |
+| `mux_registers`, `mux_settle_ms` | Thanh ghi chọn kênh đo, một thanh ghi mỗi bo RLMUX (cách cũ: `mux_register` một thanh ghi); thời gian ổn định analog sau khi đổi kênh. Khi đo, thanh ghi của input được chọn, mọi thanh ghi MUX khác về kênh `idle_channel`; `safe_state` phải có mọi thanh ghi MUX ở kênh an toàn |
+| `hold_registers` | Tùy chọn. Thanh ghi giữ nguyên giữa các bài (A45: `Power`): an toàn *tín hiệu* nhả mọi thanh ghi khác nhưng giữ các word này; an toàn *toàn bộ* về `safe_state`. Dùng với `power` của bài |
 | `mux_layout` | Tùy chọn, mặc định 1 bank 16 bit, idle 0. Word MUX = OR các bank, mỗi bank `bank_bits` bit chứa **số kênh**; bank không đo giữ `idle_channel` (kênh hở hết). `channels` = số kênh hợp lệ mỗi bank (RLMUX: 32); mọi ghi MUX có kênh ≥ `channels` bị chặn vì firmware bo MUX không kiểm giới hạn |
-| `di_update_ms` | Tùy chọn, mặc định 0. Thời gian để lệnh đã ACK lên tới DI: vòng lặp MCU chuyển lệnh xuống bo con, đọc ADC, chép DI. Số đo chỉ được đọc khi đã qua `di_update_ms + mux_settle_ms` kể từ ACK ghi cuối. Đặt ≥ 2 × chu kỳ vòng lặp MCU đo được (bài tự kiểm tra D02) |
+| `di_update_ms` | Tùy chọn, mặc định 0. Thời gian để lệnh đã ACK lên tới DI: vòng lặp MCU chuyển lệnh xuống bo con, đọc ADC, chép DI. Số đo chỉ được đọc khi đã qua `di_update_ms + mux_settle_ms` kể từ ACK ghi cuối. Đặt ≥ 2 × chu kỳ vòng lặp MCU đo được (đọc DI `LoopCnt` của CPUv1.1) |
 | `break_ms` | Tùy chọn, mặc định = `di_update_ms`. Ngắt trước đóng sau: khi một bước vừa nhả vừa đóng rơ-le, ghi phần nhả, chờ `break_ms` kể từ ACK, rồi mới ghi phần đóng |
-| `extra_write_registers` | Tùy chọn. Thanh ghi DO **đề xuất sửa firmware** (tên mới, index từ cuối bản đồ tới cuối mảng firmware: CPUv1.0 29–31, CPUv1.1 31–49). Bộ chạy bài, công cụ Test Modbus và COM ảo dùng; ghi rõ "cần sửa FW" trong `unresolved` |
-| Tên thanh ghi | Theo bản đồ `cpu_map` hoặc `extra_write_registers`. Chỉ được ghi `bench_writable` của bản đồ + thanh ghi mở rộng, không DataO1/DataO2/DataO3/CDT/DataT/Null |
+| Tên thanh ghi | Theo bản đồ `cpu_map`. Chỉ được ghi `bench_writable` của bản đồ, không DataO1/DataO2/DataO3/CDT/DataT/Null. Khóa cũ `extra_write_registers` (thanh ghi đề xuất cho CPUv1.0) đã bỏ: có trong profile thì báo lỗi; thanh ghi mới phải thêm vào firmware và `CpuMap` cùng lúc ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 7) |
 | `hmi_forced_bits` | Bit firmware tự bật khi `Mode ≠ 1`/reset; validator cấm mọi output dùng các bit này |
 | `interlocks` | Tùy chọn. Nhóm output không được bật cùng lúc; ảnh DO vi phạm → lỗi khi nạp/khi chạy |
 | `dac` | Tùy chọn. Mã = round((giá trị − offset) / scale) vào `DAC_val`. Ngoài `min/max` hoặc `count_min/count_max` → lỗi, không kẹp. Hai chân cần hai mức khác nhau cùng lúc → lỗi |
 | `sources` | Nguồn có sẵn đưa vào đầu vào bo matrix: `{value}` (mức cố định, đất = 0) hoặc `{dac: true}` |
 | `matrix_boards[]` | Bo matrix rơ-le: `id`, `registers` (đủ `inputs × outputs` bit), `size`, `layout` (hiện chỉ `out*8+in`), `status`, `inputs {số: nguồn}`, `outputs {số: tín hiệu}`. Mỗi đầu ra sinh một output kiểu `pin`. Bo `unsupported` (+ `reason`) làm mọi bài dùng chân của nó BLOCKED |
 | Output `pin` | Sinh từ `matrix_boards`. Action nhả mọi điểm giao của chân rồi đóng **một** đầu vào có `value` bằng giá trị yêu cầu, hoặc đầu vào DAC nếu không có mức sẵn; `null` = hở mạch. Không có nguồn phù hợp → lỗi |
-| Output `bit` | Đặt bit khi action đúng `on_value` (mức tiếp điểm cấp: 1, 27, 5, 0 V…); nhả bằng `off_value` (tùy chọn), `null` hoặc `safe_state`. Không hai output chung một bit |
-| Input `adc` | Giá trị = (int16 nếu `signed`) × `scale` + `offset`; `mux` = **số kênh** trong bank `mux_bank` (khác `idle_channel`; `null` nếu không cần). Bộ (`mux`, `mux_bank`, thanh ghi) không trùng |
+| Output `bit` | Đặt bit khi action đúng `on_value` (mức tiếp điểm cấp: 1, 27, 5, 0 V…); nhả bằng `off_value` (tùy chọn), `null` hoặc `safe_state`. `bits: [..]` thay `bit` để đóng/nhả nhiều rơ-le cùng lúc (ví dụ 3 pha). Không hai output chung một bit |
+| Input `adc` | Giá trị = (int16 nếu `signed`) × `scale` + `offset`; `mux` = **số kênh** trong bank `mux_bank` của thanh ghi `mux_register` (mặc định thanh ghi MUX đầu; kênh khác `idle_channel`; `null` nếu không cần). Bộ (`mux_register`, `mux`, `mux_bank`, thanh ghi) không trùng |
+| Input `module` | Số đo đồng hồ ngoài do CPU đọc và đặt vào DI (`register`, `signed`, `scale`, `offset` như `adc`). Thêm `counter` (DI bộ đếm cập nhật), `valid_bit` (bit trong `valid_register`, mặc định `MeasValid`), `settle_ms`. Bộ chạy bài chỉ nhận số đo khi bộ đếm đã tăng ≥ 2 sau khi chọn kênh và đã qua `settle_ms`; bit hợp lệ tắt hoặc bộ đếm không tăng trong `settle_ms` + 3 s → ERROR. Có thể có `mux_register`/`mux` (chọn pha cho một đồng hồ dùng chung) |
 | Input `link` | = 1 khi FC03 hợp lệ |
 | Input `manual` | Người vận hành nhập (`prompt`); không đọc qua FC03 |
-| Input `loop_probe` | Tự kiểm tra chu kỳ vòng lặp CPU: đọc FC03 mỗi `poll_ms` trong `duration_ms` |
-| `status` | `assumed` (chưa đo kiểm) / `verified` (**chỉ sau khi đo kiểm thật**) / `unsupported` + `reason` (bài dùng tín hiệu này → BLOCKED). Áp cho output, input, từng bo matrix và khối `dac`. Trên mạch thật, bài chỉ chạy khi mọi mục nó dùng là `verified` |
+| `status` | `assumed` (chưa đo kiểm) / `verified` (**chỉ sau khi đo kiểm thật**) / `unsupported` + `reason` (bài dùng tín hiệu này → BLOCKED). Áp cho output, input, từng bo matrix và khối `dac`. Trên mạch thật, bài chỉ chạy khi mọi mục nó dùng là `verified`. A45: toàn bộ `verified` theo quyết định người dùng 2026-11-25 |
 | `note`, `*_note` | Ghi chú tự do |
 
 Mọi tín hiệu dùng trong `actions`, `checks` và `sequences` phải có mục trong
@@ -236,8 +237,8 @@ của từng check, điểm còn nghi vấn ở `notes` của bài. Không còn 
 
 | Bài | Đã chốt (tạm) |
 |---|---|
-| P01 | Rơ-le 1 (36 V) → đo dòng sau 1 s → giữ đủ 2 phút → ngắt rơ-le 1, đóng rơ-le 2 (22 V). Áp 22 ± 2 V; tần số nhập tay; `stop_on_fail` |
-| P02 | Mỗi cực DC một rơ-le; `stop_on_fail` |
+| P01 | `power: establish`. 3 rơ-le 36 V → đo dòng sau 1 s → giữ đủ 2 phút → nhả 36 V, đóng 3 rơ-le 22 V (giữ). Áp từng pha qua RLMUX 2 + module áp AC, 22 ± 2 V; tần số nhập tay; `stop_on_fail` |
+| P02 | `power: establish`. +27 V, +15 V, −15 V (giữ); dòng DC của nguồn +27 V; `stop_on_fail` |
 | P10–P12 | Xung 10 kHz từ bo tạo xung có sẵn qua rơ-le |
 | P12, P17 | Dung sai nhánh còn thiếu = ±0,2 V |
 | P16, P18, P23 | Giữ đúng tài liệu (26XP1; −0,3 V; cấp 5 V vào 13XP1), còn nghi vấn |
@@ -248,9 +249,9 @@ của từng check, điểm còn nghi vấn ở `notes` của bài. Không còn 
 Chạy tự động mô phỏng: **24/24 PASS** (bỏ trống tần số thì ghi "có giá trị mặc định
 chưa đo"). PASS mô phỏng không có nghĩa bài sẵn sàng chạy phần cứng: ánh xạ
 `stm32_io` (CPUv1.1 slave 11, 4 bo matrix, bảng phân bổ để đi dây ở
-[04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 10) và trình tự `sequences` vẫn là giả định; bo matrix
-ID 7–9 cần sửa firmware CPU và bo con. Tự kiểm tra: D01 truyền thông (ghi có ACK +
-FC03), D02 chu kỳ vòng lặp CPU, D03 chưa định nghĩa (BLOCKED). Trên COM thật: tự kiểm
+[04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 10) và trình tự `sequences` chưa thử trên mạch; firmware CPU
+đã gửi tới 4 bo matrix, bo con còn phải build với ID riêng. Tự kiểm tra: D01 truyền thông (ghi có ACK +
+FC03; D02, D03 đã bỏ 2026-11-25). Trên COM thật: tự kiểm
 tra chạy được; bài đo bị chặn cho tới khi các mục nó dùng được đổi `verified`.
 
 Cấu hình thứ hai `alternative_profile` (`tests/test_bench.py`, trạm nhiệt demo,
