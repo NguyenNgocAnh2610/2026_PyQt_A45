@@ -12,7 +12,7 @@ Số dòng trong tài liệu (ví dụ `backend.py:1156`) đúng tại ngày vi�
 - [2. Nguyên tắc phân tầng](#2-nguyên-tắc-phân-tầng)
 - [3. Khởi động: từ `main.py` tới khi màn hình hiện ra](#3-khởi-động-từ-mainpy-tới-khi-màn-hình-hiện-ra)
   - [Ai sở hữu ai](#ai-sở-hữu-ai)
-- [4. Profile JSON quyết định hành vi](#4-profile-json-quyết-định-hành-vi)
+- [4. Cấu hình giá thử quyết định hành vi](#4-cấu-hình-giá-thử-quyết-định-hành-vi)
 - [5. Kết nối: hai đường](#5-kết-nối-hai-đường)
 - [6. Máy trạng thái chạy bài (`Backend._tick`)](#6-máy-trạng-thái-chạy-bài-backend_tick)
 - [7. Giao diện cập nhật thế nào](#7-giao-diện-cập-nhật-thế-nào)
@@ -23,23 +23,23 @@ Số dòng trong tài liệu (ví dụ `backend.py:1156`) đúng tại ngày vi�
 
 ```
 main.py                     Điểm vào: nạp profile → Login → MainWindow
-configs/a45/                Profile giá thử A45 (4 file JSON)
+benches/a45/                Cấu hình giá thử A45: hardware.py, tests.yaml, mock.yaml
 src/
   backend.py                Backend: trạng thái trung tâm + máy trạng thái chạy bài
   device.py                 Device: thao tác nghiệp vụ, bộ tuần tự giao dịch STM32
   communication.py          SerialConnection: sở hữu cổng COM, gửi/nhận Modbus RTU
-                            Communication: hàng đợi của đường A45 v1 cũ (adapter mock)
   protocol.py               Codec thuần (không I/O): Stm32IoMap, CRC, PDU, giải mã
   virtual_port.py           COM ảo: VirtualRtuClient thay QModbusRtuSerialClient
   simulator.py              STM32 giả lập: Stm32Simulator, Stm32RtuSlave
   storage.py                Lưu phiên JSON (checkpoint) trong luồng phụ
   common/
-    profiles.py             Nạp + kiểm tra profile
+    profiles.py             Nạp thư mục giá thử (hardware.py + YAML) + kiểm tra profile
+    hardware_spec.py        Dataclass mô tả phần cứng giá thử (Bench, Relay, Matrix, Adc…) → dict profile
     stm32.py                Bản đồ thanh ghi CPUv1.1 gom nhóm (CpuMap, CPU_V11), Stm32RegisterBanks
     testing.py              Hằng số chung: timeout, Result, Sample, Profile, kịch bản
     serial.py               SerialSettings (cổng, baud, parity, timeout)
     models.py               SignalModel cho QML
-    styles.py, config.py, monitor.py, wire.py
+    styles.py, config.py, monitor.py, hardware_spec.py
   ui/
     main_window.py          Cửa sổ chính, trang "Kiểm tra", điều hướng
     qml/SignalDashboard.qml Bảng tín hiệu
@@ -75,7 +75,7 @@ Ba quy tắc cần giữ khi sửa:
 
 - **UI không bao giờ chạm I/O.** Widget chỉ gọi `Backend.*` và vẽ lại khi nhận signal `changed`. Muốn thêm nút mới: thêm hàm vào `Backend`, widget gọi hàm đó.
 - **Mô phỏng và COM thật đi chung một đường code.** Khác nhau duy nhất ở đối tượng client bên trong `SerialConnection` (Qt thật hoặc `VirtualRtuClient`). Đừng thêm nhánh `if simulation:` đi tắt trong `Device`.
-- **Không rẽ nhánh theo tên giá thử / mã bài.** Mọi khác biệt giữa giá thử nằm trong `configs/<giá_thử>/*.json`.
+- **Không rẽ nhánh theo tên giá thử / mã bài.** Mọi khác biệt giữa giá thử nằm trong `benches/<giá_thử>/` (`hardware.py`, `tests.yaml`, `mock.yaml`).
 
 ## 3. Khởi động: từ `main.py` tới khi màn hình hiện ra
 
@@ -87,27 +87,27 @@ sequenceDiagram
     participant W as MainWindow
     participant B as Backend
     participant D as Device
-    M->>P: load_profile(--profile, mặc định configs/a45/system.json)
+    M->>P: load_profile(--profile, mặc định benches/a45)
     P-->>M: Profile(system, target, hardware, fixtures)  (đã validate)
     M->>L: LoginPage(authenticate=demo_authenticate).show()
     L-->>M: login_success(username)
     M->>W: ApplicationFlow.open_workspace → MainWindow(username, profile)
     W->>B: Backend(profile, username)
     B->>D: Device(profile)
-    D->>D: tạo SerialConnection (COM thật), VirtualLine + SerialConnection (COM ảo),<br/>Stm32IoMap từ hardware.json → stm32_io, Stm32Simulator
+    D->>D: tạo SerialConnection (COM thật), VirtualLine + SerialConnection (COM ảo),<br/>Stm32IoMap từ hardware.py → stm32_io, Stm32Simulator
     B->>B: nối signal của Device/SerialConnection; khởi động timer _tick 50 ms
-    W->>W: _build_ui: ConnectionBar, trang Kiểm tra, ModbusTestPage…
+    W->>W: _build_ui: ConnectionBar, trang Kiểm tra, dashboard QML…
 ```
 
 Các mốc cần biết:
 
 | Bước | Hàm | Ghi chú |
 |---|---|---|
-| Nạp profile | `load_profile()` `src/common/profiles.py:33` | Đọc `system.json`, rồi 3 file nó tham chiếu (`target_file`, `hardware_file`, `fixtures_file`). |
-| Kiểm tra profile | `_validate_profile()` `profiles.py:54`, `_validate_stm32_io()` `profiles.py:194` | Lỗi → hộp thoại "Cấu hình không hợp lệ", chương trình thoát mã 2. Validator chạy thử mọi chuỗi thao tác của mọi bài. |
-| Chọn bản đồ firmware | `cpu_map_for()` `src/common/stm32.py:189` | Theo `hardware.json → cpu_map` (A45 = `CPUv1.1`). |
+| Nạp profile | `load_profile()` `src/common/profiles.py` | Chạy `hardware.py` (`HARDWARE.to_profile_dicts()`: tín hiệu + `stm32_io`), đọc `tests.yaml` (điền mặc định, đơn vị, số bước) và `mock.yaml` (nếu có) bằng `yaml` an toàn. |
+| Kiểm tra profile | `_validate_profile()`, `_validate_stm32_io()` trong `profiles.py` | Lỗi → hộp thoại "Cấu hình không hợp lệ", chương trình thoát mã 2. Validator chạy thử mọi chuỗi thao tác của mọi bài. |
+| Chọn bản đồ firmware | `cpu_map_for()` `src/common/stm32.py:189` | Theo `cpu_map` trong `hardware.py` (A45 = `CPUv1.1`). |
 | Tạo `Device` | `Device.__init__` `src/device.py:25` | Sở hữu hai `SerialConnection`, bộ giả lập và `io_map`. |
-| Tạo `Backend` | `Backend.__init__` `src/backend.py:59` | Nối mọi signal; ba timer: `_tick` 50 ms (máy trạng thái), `_poll` 200 ms (chỉ đường A45 v1 cũ), `_monitor_timer` 100 ms (đồ thị demo). |
+| Tạo `Backend` | `Backend.__init__` `src/backend.py:59` | Nối mọi signal; hai timer: `_tick` 50 ms (máy trạng thái), `_monitor_timer` 100 ms (đồ thị demo). |
 
 ### Ai sở hữu ai
 
@@ -118,26 +118,24 @@ MainWindow
      │   ├─ serial_connection: SerialConnection   (COM thật, QModbusRtuSerialClient)
      │   ├─ virtual_connection: SerialConnection  (COM ảo, VirtualRtuClient)
      │   ├─ virtual_line: VirtualLine → Stm32RtuSlave → stm32_simulator: Stm32Simulator
-     │   ├─ io_map: Stm32IoMap            (từ hardware.json → stm32_io)
+     │   ├─ io_map: Stm32IoMap            (từ hardware.py → stm32_io)
      │   ├─ cpu_map: CpuMap               (CPUv1.1 với A45)
-     │   ├─ bench_image: {địa chỉ DO: word}  ảnh DO mà CPU đã ACK cho bộ chạy bài
-     │   └─ communication: Communication  (chỉ đường A45 v1 cũ / adapter mock)
+     │   └─ bench_image: {địa chỉ DO: word}  ảnh DO mà CPU đã ACK cho bộ chạy bài
      ├─ stm32: Stm32RegisterBanks  (hai mảng hiển thị trên bảng thanh ghi)
      ├─ samples: {tín hiệu: Sample} (số đo mới nhất, dùng để đánh giá)
      ├─ session: dict              (phiên đang chạy, được lưu bởi store)
      └─ store: SessionStore        (ghi JSON trong luồng phụ)
 ```
 
-## 4. Profile JSON quyết định hành vi
+## 4. Cấu hình giá thử quyết định hành vi
 
 | File | Đọc ở đâu trong code | Điều khiển |
 |---|---|---|
-| `system.json` | `Profile.system`, `Profile.signals`, `Profile.diagnostics` | Danh sách tín hiệu (id, nhãn, đơn vị, `stale_ms`), bài tự kiểm tra (A45: chỉ D01), tín hiệu trạng thái. |
-| `1101k.json` | `Profile.target`, `Profile.tests` | 24 bài: các bước (`actions`, `wait_ms`, `checks` với nominal/tolerance), `sequences` chuẩn bị/kết thúc, `dependencies`, `stop_on_fail`. |
-| `hardware.json` | `Profile.hardware` → `Stm32IoMap` | `adapter`, `cpu_map`, `stm32_io`: slave, ánh xạ output (bit/pin), input (ADC/MUX/hệ số), `safe_state`, `break_ms`, `di_update_ms`, liên động. |
-| `mock.json` | `Profile.fixtures` → `Stm32Simulator` | Số đo giả lập theo kích thích (`stm32_cases`), chu kỳ vòng lặp CPU giả lập (`stm32_timing.loop_ms`). |
+| `hardware.py` | `Profile.system` (`signals`, `status_signals` tự sinh), `Profile.hardware` → `Stm32IoMap` | CPU (`cpu_map`, slave), rơ-le, bo matrix, kênh đo ADC/module/nhập tay, DAC, `break_ms`, `di_update_ms`, liên động; an toàn (`safe_state`) tự sinh. |
+| `tests.yaml` | `Profile.target`, `Profile.tests`, `Profile.diagnostics` | Bài tự kiểm tra (A45: chỉ D01), 24 bài: các bước (`set`, `wait_ms`, `check` với danh định/dung sai), `sequences` chuẩn bị/kết thúc, `stop_on_fail`, `power`. |
+| `mock.yaml` | `Profile.fixtures` → `Stm32Simulator` | Số đo giả lập theo kích thích (`stm32_cases`), chu kỳ vòng lặp CPU giả lập (`stm32_timing.loop_ms`). |
 
-Đổi giá trị trong JSON, chạy lại chương trình là có hiệu lực, không cần sửa Python. Chi tiết từng trường: [06 Cấu hình](06_CAU_HINH_PROFILE.md).
+`load_profile()` dịch ba file về bốn dict của `Profile` (giống hệt dạng các dict trước đây đọc từ JSON), nên Backend, Device, UI không phụ thuộc định dạng file. Đổi giá trị, chạy lại chương trình là có hiệu lực. Chi tiết từng trường: [06 Cấu hình](06_CAU_HINH_PROFILE.md).
 
 ## 5. Kết nối: hai đường
 
@@ -227,21 +225,22 @@ Sơ đồ tầng ở mục 2. Bảng dưới cho biết mỗi loại dữ liệu
 |---|---|---|
 | **Trạng thái 2 mảng trên UI** | `backend.stm32` (`Stm32RegisterBanks` tại `src/common/stm32.py`, khởi tạo ở `src/backend.py`) | - `mod_buf_to_write` (list `write_count` `uint16`; CPUv1.1: 40): lưu **bản nháp** các ô chuẩn bị ghi.<br>- `staged` (`set`): ghi nhận những địa chỉ người dùng đã sửa trên bản nháp.<br>- `mod_buf_to_read` (list `read_count` `uint16`; CPUv1.1: 54): lưu kết quả lần đọc `FC03` hợp lệ gần nhất.<br>- `read_valid`, `received_at`, `last_ack`: quản lý tính hợp lệ, thời điểm nhận và biên nhận ACK. |
 | **Ảnh thanh ghi DO của bộ chạy bài** | `device.bench_image` (`dict {address: uint16}` tại `src/device.py`) | Lưu các thanh ghi DO mà MCU đã ACK trong bài đo đang chạy. Bước kế tiếp chỉ gửi những thanh ghi có giá trị thay đổi so với `bench_image` (`Stm32IoMap.writes()`). Nếu ghi lỗi/hủy, địa chỉ đó bị xóa khỏi `bench_image` (`_forget_write()`). |
-| **Ánh xạ Tín hiệu ↔ Thanh ghi** | `device.io_map` (`Stm32IoMap` tại `src/protocol.py`, nạp từ `stm32_io` trong `configs/a45/hardware.json`) | Dịch các lệnh nghiệp vụ (`dc_27v`, `set_40`...) thành bật/tắt bit (output `bit`), chọn một đầu vào bo matrix cho mỗi chân (output `pin`) hoặc tính mã `DAC_val`; dịch số đo từ thanh ghi `ADC` + kênh `MUX` sang đơn vị vật lý (`V`, `A`...). |
+| **Ánh xạ Tín hiệu ↔ Thanh ghi** | `device.io_map` (`Stm32IoMap` tại `src/protocol.py`, dựng từ `stm32_io` mà `benches/a45/hardware.py` sinh ra) | Dịch các lệnh nghiệp vụ (`dc_27v`, `set_40`...) thành bật/tắt bit (output `bit`), chọn một đầu vào bo matrix cho mỗi chân (output `pin`) hoặc tính mã `DAC_val`; dịch số đo từ thanh ghi `ADC` + kênh `MUX` sang đơn vị vật lý (`V`, `A`...). |
 | **Cổng Serial & Khung RTU** | `device.serial_connection` (COM thật) và `device.virtual_connection` (COM ảo), cùng lớp `SerialConnection` tại `src/communication.py` | Thực thi `read_registers()` (`FC03`) và `write_registers()` (`FC06`/`FC16`), quản lý timer `deadline`, đóng cổng khi lỗi/timeout, phát `frame_logged` (khung TX/RX dựng lại từ PDU). |
 
 ## 9. Muốn sửa X thì vào đâu
 
 | Muốn | Sửa ở |
 |---|---|
-| Thêm / đổi bài kiểm tra, dung sai, thời gian chờ | `configs/a45/1101k.json` |
-| Đổi bit rơ-le, kênh MUX, hệ số ADC, slave ID | `configs/a45/hardware.json → stm32_io` |
-| Đổi số đo giả lập | `configs/a45/mock.json` |
+| Thêm / đổi bài kiểm tra, dung sai, thời gian chờ | `benches/a45/tests.yaml` |
+| Đổi bit rơ-le, kênh MUX, hệ số ADC, slave ID, thời gian chờ phần cứng | `benches/a45/hardware.py` |
+| Đổi số đo giả lập | `benches/a45/mock.yaml` |
+| Thêm loại bo con / kiểu khai báo phần cứng mới | `src/common/hardware_spec.py` (+ validator `profiles.py`, `Stm32IoMap`) |
 | Thêm thanh ghi firmware mới | `CpuMap` trong `src/common/stm32.py` cùng lúc với firmware CPU ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 7) |
 | Đổi cách tính PASS/FAIL | `evaluate()` trong `src/backend.py` |
 | Đổi thứ tự các pha của một bài | `Backend._tick()`, `_issue_stm32()` |
 | Đổi cách một bước được ghi xuống (ngắt trước đóng sau, thứ tự) | `Device.bench_*`, `Device._bench_step()`, `Stm32IoMap.phases/writes` |
 | Đổi cách giải mã số đo | `Stm32IoMap.decode()` |
-| Đổi timeout, baud mặc định | `src/common/testing.py`, `hardware.json → serial`, hộp Chi tiết kết nối |
+| Đổi timeout, baud mặc định | `src/common/testing.py`, `baudrate`/`slave` trong `hardware.py`, hộp Chi tiết kết nối |
 | Đổi hộp thoại Hai mảng STM32 (đọc/ghi thô, tự đọc) | `src/ui/widgets/stm32_registers.py` (gọi `Backend.stage_stm32` / `request_stm32`) |
 | Giao diện, màu, font | `assets/styles/*.qss` |

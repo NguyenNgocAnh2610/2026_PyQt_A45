@@ -4,10 +4,10 @@
 Phát triển **phần mềm giao diện và điều hành giá thử có thể tái sử dụng cho nhiều giá thử, nhiều đối tượng kiểm tra** bằng **Python + PySide6**, kết hợp **Qt Widgets** (cửa sổ, biểu mẫu, bảng, đồ thị) và **QML/Qt Quick** (dashboard, LED, nút điều khiển, HMI). **A45 / khối 1101K-10 là cấu hình triển khai đầu tiên, không phải giới hạn của kiến trúc.** Phần mềm trao đổi lệnh và dữ liệu với phần cứng qua **UART/Modbus**.
 
 ## Định hướng tái sử dụng và mở rộng
-- **Ưu tiên thay cấu hình khi chuyển giá thử**: tên/ID hệ thống và đối tượng, danh mục tín hiệu, nhóm hiển thị, đơn vị, giới hạn, bài/bước kiểm tra, phụ thuộc và dữ liệu mô phỏng nằm trong `configs/<gia_thu>/`. Dùng `main.py --profile <duong_dan_system.json>`; không sao chép toàn bộ ứng dụng cho mỗi giá thử.
+- **Ưu tiên thay cấu hình khi chuyển giá thử**: mỗi giá thử là một thư mục `benches/<gia_thu>/`: `hardware.py` (phần cứng: CPU, bo con, đi dây, kênh đo; tự sinh danh mục tín hiệu), `tests.yaml` (bài/bước, kích thích, thời gian chờ, giới hạn, phụ thuộc), `mock.yaml` (dữ liệu mô phỏng). Dùng `main.py --profile benches/<gia_thu>`; không sao chép toàn bộ ứng dụng cho mỗi giá thử.
 - **UI và bộ chạy bài dùng chung**: nhận profile/backend qua tham số; không rải điều kiện theo tên `A45`, `1101K`, ID bài cụ thể hoặc số lượng cố định 24 bài/40 kênh trong Widgets/QML/bộ chạy bài. ID ổn định dùng làm khóa; tên tiếng Việt chỉ dùng hiển thị. Bộ lọc/trang đang xem không được đổi bài đang chạy hoặc phát lệnh phần cứng.
 - **Tách đặc thù thiết bị**: thao tác nghiệp vụ mới triển khai ở `device.py`; định dạng, thanh ghi, kiểu dữ liệu và scale ở protocol/định nghĩa thiết bị; I/O ở `communication.py`. UI chỉ gọi API backend. Các mảng và màn hình STM32 chuyên dụng được phép theo đúng hợp đồng STM32, không biến bản đồ đó thành mặc định cho mọi giá thử.
-- **Cấu hình không thay thế mã xử lý**: thêm giá thử dùng các capability sẵn có chủ yếu bằng JSON; thiết bị/giao thức/capability mới cần triển khai và kiểm thử bộ xử lý tương ứng. Không cho JSON chứa Python, `eval`, hoặc mã thực thi tùy ý. Không tuyên bố mọi phần cứng đều chỉ cần thay JSON.
+- **Cấu hình không thay thế mã xử lý**: thêm giá thử dùng các capability sẵn có bằng `hardware.py` + `tests.yaml`; thiết bị/giao thức/capability/loại bo mới cần triển khai và kiểm thử bộ xử lý tương ứng (`hardware_spec.py`, `protocol.py`, `device.py`, validator). `hardware.py` là mã Python trong repo, **chỉ khai báo** dataclass của `src/common/hardware_spec.py`, không chứa logic, được review như `src/`. `tests.yaml`/`mock.yaml` chỉ là dữ liệu: đọc bằng bộ nạp an toàn (không thực thi mã), từ chối khóa lặp và khóa lạ. Không tuyên bố mọi phần cứng đều chỉ cần thay cấu hình.
 - **Giữ API ổn định, mở rộng khi có nhu cầu thật**: tái sử dụng component, model và thao tác đã có; tránh tạo lớp/plugin/package trống hoặc một framework tổng quát trước khi có tình huống sử dụng. Khi tách module, giữ trách nhiệm rõ ràng và cập nhật nơi gọi, mock, test, tài liệu cùng đợt.
 - **Không phá cấu hình cũ**: thay đổi lõi phải kiểm tra A45 và cấu hình thứ hai (`alternative_profile` trong `tests/test_bench.py`). Khi đổi schema/hợp đồng không tương thích, nêu cách chuyển đổi hoặc báo lỗi rõ phiên bản không hỗ trợ; không âm thầm diễn giải dữ liệu cũ theo nghĩa mới.
 - **Phạm vi đã có**: chọn một profile khi khởi động; UI/bộ chạy bài đã được thử với cấu hình hệ thống thứ hai trong mô phỏng. Bộ chạy bài trên phần cứng thật đã có (tự kiểm tra D01 ngay; bài đo khi ánh xạ `verified` + người vận hành xác nhận), chưa thử bài đo trên mạch. Chưa có chuyển profile nóng khi đang chạy hay quản lý nhiều giá thử vật lý đồng thời. Đây là hướng mở rộng, không phải tính năng đã hoàn tất.
@@ -20,19 +20,19 @@ Phát triển **phần mềm giao diện và điều hành giá thử có thể 
 | `README.md` | Cài đặt, chạy ứng dụng, preview và cách sử dụng |
 | `docs/README.md` | Mục lục tài liệu kỹ thuật, phạm vi từng file, quy ước đặt tên |
 | `docs/01_KIEN_TRUC_PHAN_MEM.md` | Thư mục, các tầng, khởi động, máy trạng thái chạy bài, muốn sửa gì thì vào đâu |
-| `docs/02_GIAO_THUC_MODBUS.md` | Hợp đồng Modbus RTU PC ↔ STM32: khung, hai mảng thanh ghi, mã hóa, quy tắc giao dịch; phụ lục A45 v1 cũ |
+| `docs/02_GIAO_THUC_MODBUS.md` | Hợp đồng Modbus RTU PC ↔ STM32: khung, hai mảng thanh ghi, mã hóa, quy tắc giao dịch |
 | `docs/03_LUONG_MODBUS_TRONG_CODE.md` | Hàm gửi/nhận, bộ chạy bài, COM ảo, log/debug, tùy biến khung, kiểm thử |
 | `docs/04_FIRMWARE_VA_PHAN_CUNG.md` | Firmware CPU và bo con, chu kỳ vòng lặp, đề xuất sửa firmware, bảng đi dây A45 |
 | `docs/05_VAN_HANH_GIAO_DIEN.md` | Thanh kết nối, bảng thanh ghi, nguồn giữ, điều kiện chạy mạch thật |
 | `Yeu cau gia thu.md` | Yêu cầu phần mềm (người dùng hoàn thiện) và bản đồ thanh ghi CPU gom nhóm 2026-11-25 (mục 11); căn cứ để sửa phần mềm |
-| `docs/06_CAU_HINH_PROFILE.md` | Tham chiếu schema profile JSON và hiện trạng profile A45 |
+| `docs/06_CAU_HINH_PROFILE.md` | Tham chiếu cấu hình giá thử (`hardware.py`, `tests.yaml`, `mock.yaml`) và hiện trạng A45 |
 | `docs/07_CHUYEN_GIA_THU_MOI.md` | Quy trình từng bước chuyển sang giá thử/khối mới; cập nhật khi profile, adapter hoặc tiêu chí đánh giá thay đổi |
 | `docs/nguon/` | Tài liệu nguồn MCU và yêu cầu đo; **giữ nguyên nội dung**, chỗ hiệu chỉnh ghi ở tài liệu khác |
 | `docs/bao_cao/` | Báo cáo theo ngày (ảnh chụp tại thời điểm viết); kết luận còn hiệu lực phải chuyển vào 01–07/PROGRESS |
 
 Tổ chức tài liệu: ở gốc repo chỉ giữ `README.md`, `AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`; mọi tài liệu tham khảo đặt trong `docs/` theo quy ước ở `docs/README.md`. Mỗi nội dung chỉ nằm ở **một** tài liệu, nơi khác liên kết tới; chỉ sửa tài liệu khi nội dung tương ứng thực sự thay đổi. Mỗi tài liệu dài có mục lục ở đầu; khi thêm/đổi tiêu đề thì cập nhật mục lục.
 
-Đối chiếu tài liệu với mã đang có trước khi sửa. Nếu các nguồn mâu thuẫn, nêu rõ và cập nhật tài liệu bị lỗi thời khi đã đủ căn cứ; không tự đổi yêu cầu đo/hợp đồng firmware để làm code chạy. Giao thức A45 v1 (phụ lục A của `docs/02_GIAO_THUC_MODBUS.md`) chỉ là đề xuất/simulator cũ; không dùng để suy ra giao thức STM32 hiện tại. Mã simulator cũ vẫn có nơi sử dụng, chỉ loại bỏ khi đã thay thế các phụ thuộc và kiểm thử liên quan.
+Đối chiếu tài liệu với mã đang có trước khi sửa. Nếu các nguồn mâu thuẫn, nêu rõ và cập nhật tài liệu bị lỗi thời khi đã đủ căn cứ; không tự đổi yêu cầu đo/hợp đồng firmware để làm code chạy. Giao thức khung A45 v1 (đề xuất cũ trước khi có firmware STM32) đã gỡ khỏi mã và tài liệu ngày 2026-12-10; không dùng để suy ra giao thức STM32 hiện tại.
 
 ## Cấu trúc định hướng
 Cấu trúc dưới đây gồm phần đã triển khai và định hướng mở rộng. Hiện chạy bằng `main.py`, Login nằm tại `src/ui/widgets/login_page.py`, preview trong `tests/`. Đã có backend/device/communication/protocol, hai mảng STM32 Modbus RTU, simulator và dashboard QML; chỉ bổ sung module khi có tính năng, không tạo module rỗng. Xem `PROGRESS.md` để biết hiện trạng mới nhất và `docs/02_GIAO_THUC_MODBUS.md` khi làm firmware/truyền thông.
@@ -45,7 +45,7 @@ Cấu trúc dưới đây gồm phần đã triển khai và định hướng m�
 ├── AGENTS.md
 ├── PROGRESS.md             # Tiến trình, lịch sử ngắn và bàn giao phiên làm việc
 ├── .backup/                # Bản nén toàn project trước thay đổi lớn, không đưa vào Git
-├── configs/<gia_thu>/      # Profile hệ thống, đối tượng, phần cứng và dữ liệu mock
+├── benches/<gia_thu>/      # Cấu hình giá thử: hardware.py, tests.yaml, mock.yaml
 ├── docs/                   # Đặc tả cấu hình, giao thức và hướng dẫn tích hợp
 ├── assets/
 │   ├── styles/
@@ -62,7 +62,7 @@ Cấu trúc dưới đây gồm phần đã triển khai và định hướng m�
 │   │   └── widgets/        # Các trang/widget Qt Widgets, gồm Login và trang đo kiểm
 │   ├── backend.py          # QObject, Signal/Slot, trạng thái và điều phối yêu cầu UI
 │   ├── device.py           # API nghiệp vụ điều khiển/đọc trạng thái thiết bị
-│   ├── communication.py    # Kết nối và truyền nhận UART/Modbus, worker bất đồng bộ
+│   ├── communication.py    # Kết nối và truyền nhận Modbus RTU (COM thật / COM ảo), bất đồng bộ
 │   ├── protocol.py         # Khung lệnh, mã lệnh, ánh xạ register, encode/decode
 │   ├── simulator.py        # Thiết bị giả, không truy cập phần cứng
 │   └── storage.py          # Lưu/đọc phiên, checkpoint nguyên tử ngoài GUI thread
@@ -91,7 +91,7 @@ Cấu trúc dưới đây gồm phần đã triển khai và định hướng m�
 - Khi cần phục hồi, giải nén vào thư mục riêng để đối chiếu trước; không tự đè lên working tree đang có thay đổi. Bản sao trong `.backup/` là mốc phục hồi mã cục bộ, không thay thế lịch sử Git hoặc bản sao ngoài máy khi cần bảo vệ khỏi hỏng ổ đĩa.
 
 ## Cấu hình, bài kiểm tra và kết quả đo
-- Dùng cấu trúc hiện có: `system.json` tham chiếu file đối tượng, phần cứng và fixtures trong thư mục profile. Định nghĩa schema/kiểm tra cấu hình tập trung tại `src/common/profiles.py`; không lặp validator ở từng widget. Đường dẫn cấu hình con phải nằm trong thư mục profile; đường dẫn tài nguyên dựa trên vị trí project, không dựa vào thư mục chạy tùy ý.
+- Dùng cấu trúc hiện có: thư mục giá thử gồm `hardware.py` + `tests.yaml` (+ `mock.yaml`), `load_profile()` dịch về đối tượng `Profile` (bốn dict system/target/hardware/fixtures) mà lõi dùng. Định nghĩa dataclass phần cứng tại `src/common/hardware_spec.py`; nạp/kiểm tra cấu hình tập trung tại `src/common/profiles.py`; không lặp validator ở từng widget hay trong `hardware.py`. Đường dẫn tài nguyên dựa trên vị trí project, không dựa vào thư mục chạy tùy ý.
 - Kiểm tra cấu hình trước khi chạy: schema version, ID duy nhất, tham chiếu tín hiệu/bài/bước, phụ thuộc không vòng, capability có bộ xử lý, đơn vị, giới hạn, số hữu hạn và thời gian hợp lệ. Khóa mới phải có ý nghĩa, giá trị mặc định hoặc lỗi thiếu rõ ràng; cập nhật loader, cấu hình mẫu, test và tài liệu cùng nhau.
 - Giữ nguyên yêu cầu nguồn, đơn vị, điều kiện kích thích, trình tự, thời gian ổn định và dung sai. Chỗ thiếu hoặc mâu thuẫn phải ghi `issues`/TODO và giữ trạng thái chưa đánh giá/BLOCKED; không tự điền thông số để có PASS. Giá trị demo phải ghi rõ là demo.
 - PASS/FAIL do backend/bộ đánh giá tính từ mẫu hợp lệ, đúng đơn vị và đúng thời điểm sau ổn định. Mẫu thiếu, lỗi, hết hạn, giá trị yêu cầu hoặc ACK không được thay cho số đo. Không làm tròn số để thay đổi kết luận; làm tròn chỉ phục vụ hiển thị.
@@ -102,10 +102,10 @@ Cấu trúc dưới đây gồm phần đã triển khai và định hướng m�
 - PC là Master, CPU STM32 (firmware `CPUv1.1 For DK_QDT`, bản đồ gom nhóm) là Slave USART2, dùng Modbus RTU FC03/06/16. Hai mảng `mod_buf_to_write` và `mod_buf_to_read` độc lập; cùng địa chỉ không có nghĩa là đọc lại giá trị vừa ghi. Bản đồ thanh ghi (`CpuMap`, `CPU_V11`) ở `src/common/stm32.py`, hợp đồng chi tiết ở `docs/02_GIAO_THUC_MODBUS.md`.
 - Mảng ghi là bản nháp yêu cầu; chụp dữ liệu khi gửi. ACK chỉ xác nhận giao dịch nhận lệnh, không tự copy sang mảng đọc hoặc xác nhận đầu ra. Không tự ghi cả mảng zero, gửi lại lệnh encoder hoặc gửi bản nháp khi mở COM/đổi nguồn/kết nối lại.
 - Mở COM, slave trả lời, dữ liệu hợp lệ và thiết bị sẵn sàng chạy bài là các trạng thái khác nhau. Hủy phản hồi trễ của phiên/nguồn cũ; mất cáp, đổi thiết bị/ID hoặc hết hạn phải vô hiệu hóa trạng thái hiện thời. Khi thêm polling chỉ đọc, tuần tự hóa với thao tác ghi và dừng có kiểm soát.
-- Byte order, signed/unsigned, scale, bitfield, địa chỉ zero-based và timeout phải có định nghĩa rõ và test không cần mạch. Qt xử lý khung/CRC RTU của đường thật; không bọc giao thức A45 v1 cũ vào MCU hiện tại. Nếu MCU chưa cung cấp timestamp, chiều dài RX hay xác nhận hoàn thành thì giữ là chưa biết, không tự suy ra.
+- Byte order, signed/unsigned, scale, bitfield, địa chỉ zero-based và timeout phải có định nghĩa rõ và test không cần mạch. Qt xử lý khung/CRC RTU của đường thật; giao thức khung A45 v1 cũ đã gỡ khỏi phần mềm (2026-12-10), không đưa lại. Nếu MCU chưa cung cấp timestamp, chiều dài RX hay xác nhận hoàn thành thì giữ là chưa biết, không tự suy ra.
 - Tách rõ nguồn thật, simulator giao tiếp và demo đồ thị. Không âm thầm chuyển sang mock khi COM lỗi; không dùng demo để kết luận bài đo. Hệ số tăng tốc chỉ áp dụng chờ trong mô phỏng, không rút ngắn thời gian yêu cầu hoặc timeout trên mạch thật.
 - Simulator cần test cả thành công, sai phản hồi, timeout, mất kết nối và trạng thái cũ theo phạm vi thay đổi; không tạo số đo bằng cách lấy tiêu chuẩn mong muốn trong bộ đánh giá. Ghi rõ phần chưa mô phỏng như timing RTU, tín hiệu điện hoặc race trong MCU.
-- Đọc/ghi chẩn đoán thật (Chi tiết kết nối: Đọc thử, Hai mảng STM32) đã có; trang Test Modbus, chế độ UART và tự kiểm tra D02/D03 đã gỡ theo yêu cầu người dùng (2026-11-25). Bộ chạy bài A45 dùng `adapter=stm32` (hai mảng, bản đồ `hardware.cpu_map` = CPUv1.1 gom nhóm), `production_ready=false`. Trên COM thật, cổng chặn nằm trong code (`Backend.real_run_blockers`, `profiles.stm32_unverified`): bài đo chỉ chạy khi mọi ánh xạ nó dùng là `verified` và người vận hành xác nhận. Ánh xạ A45 được đánh `verified` toàn bộ **theo quyết định của người dùng ngày 2026-11-25** (người dùng tự đo kiểm khi đi dây); với giá thử khác vẫn chỉ đổi `verified` sau khi đã kiểm thực tế, không mở chạy thật bằng cách bỏ validator hay đổi một cờ cấu hình.
+- Đọc/ghi chẩn đoán thật (Chi tiết kết nối: Đọc thử, Hai mảng STM32) đã có; trang Test Modbus, chế độ UART và tự kiểm tra D02/D03 đã gỡ theo yêu cầu người dùng (2026-11-25). Bộ chạy bài dùng hai mảng thanh ghi CPU (bản đồ `hardware.cpu_map` = CPUv1.1 gom nhóm), `production_ready=false`. Trên COM thật, cổng chặn nằm trong code (`Backend.real_run_blockers`, `profiles.stm32_unverified`): bài đo chỉ chạy khi mọi ánh xạ nó dùng là `verified` và người vận hành xác nhận. Ánh xạ A45 được đánh `verified` toàn bộ **theo quyết định của người dùng ngày 2026-11-25** (người dùng tự đo kiểm khi đi dây); với giá thử khác vẫn chỉ đổi `verified` sau khi đã kiểm thực tế, không mở chạy thật bằng cách bỏ validator hay đổi một cờ cấu hình.
 - Nguồn giữ qua các bài (`stm32_io.hold_registers`, bài `power: establish/require`): giữa các bài chỉ trả tín hiệu về an toàn; nguồn chỉ ngắt khi hết lượt tự động, Dừng, bài nguồn FAIL, Ngắt nguồn, ngắt kết nối, đóng ứng dụng. Lỗi giữa chừng vẫn không tự ghi lại (người vận hành bấm Ngắt nguồn).
 
 ## Lưu phiên, vòng đời và trải nghiệm sử dụng
@@ -117,7 +117,7 @@ Cấu trúc dưới đây gồm phần đã triển khai và định hướng m�
 
 ## Quy trình thêm giá thử hoặc đối tượng mới
 1. Đọc yêu cầu, xác định phần dùng lại và phần đặc thù; ghi thông số chưa biết, không lấy thông số A45 áp sang thiết bị khác.
-2. Tạo/chỉnh profile trong `configs/<gia_thu>/`: hệ thống, đối tượng, tín hiệu, bài/bước, đơn vị, điều kiện và dữ liệu mock độc lập. Với đối tượng khác cùng giá thử, ưu tiên dùng lại phần cấu hình phù hợp.
+2. Tạo/chỉnh thư mục `benches/<gia_thu>/`: phần cứng và kênh đo (`hardware.py`, mục chưa kiểm để `ASSUMED`), bài/bước, điều kiện (`tests.yaml`) và dữ liệu mock độc lập (`mock.yaml`). Với đối tượng khác cùng giá thử, ưu tiên dùng lại phần cấu hình phù hợp.
 3. Nếu capability/giao thức chưa có, định nghĩa hợp đồng rồi triển khai tại device/protocol/communication; chỉ thêm UI chuyên dụng khi thao tác thực sự cần.
 4. Validate profile, preview bằng `--profile`, kiểm tra mô phỏng thành công/lỗi và hồi quy A45/cấu hình thứ hai. Không sửa UI theo tên hệ thống để làm test đi qua.
 5. Ghép thiết bị thật trong phạm vi đã cho phép, đối chiếu dữ liệu và trạng thái thực tế rồi mới nối bộ chạy bài. Cập nhật hướng dẫn, giới hạn và `PROGRESS.md`; không ghi một định hướng chưa triển khai thành tính năng đã có.
@@ -131,7 +131,7 @@ Cấu trúc dưới đây gồm phần đã triển khai và định hướng m�
   ```
 - Nếu shell không hỗ trợ activate, dùng `conda run -n qt_env python <script.py>`; nếu vẫn lỗi, báo rõ thay vì đổi môi trường. Khi cần cài dependency, dùng `python -m pip` trong `qt_env`.
 - Preview bằng `python -m tests.preview_login` và `python -m tests.preview_widgets`; chạy test tự động bằng `python -m unittest discover -s tests -v`. Kiểm tra trường trống, đăng nhập sai/đúng, hiện mật khẩu, bàn phím và resize. Test hiện dùng `unittest` và `PySide6.QtTest`, chưa đặt ngưỡng coverage. Test tự động dùng tên `test_*.py`, mock thiết bị và kiểm tra cả timeout/mất kết nối.
-- Chạy cấu hình khác bằng `python main.py --profile configs/<gia_thu>/system.json`; preview màn hình chính bằng `python -m tests.preview_main --profile ...`; thử hai mảng STM32 bằng `python -m tests.preview_stm32` (giả lập).
+- Chạy cấu hình khác bằng `python main.py --profile benches/<gia_thu>`; preview màn hình chính bằng `python -m tests.preview_main --profile ...`; thử hai mảng STM32 bằng `python -m tests.preview_stm32` (giả lập).
 - Chạy kiểm thử phù hợp phần thay đổi; khi sửa lõi dùng chung/giao thức/bộ chạy bài cần kiểm tra hồi quy liên quan và bộ test toàn dự án. Chỉ sửa tài liệu thì kiểm tra nội dung, đường dẫn và tính nhất quán; không ghi là đã chạy lại test nếu chưa chạy. Có thể dùng `python -B` để không tạo bytecode trong đợt kiểm thử/dọn file.
 - Dependency mới phải có nhu cầu cụ thể và được cập nhật trong `requirements.txt`; không tự thay phiên bản Python/Qt hay tạo môi trường mới để né lỗi. Test tự động mặc định không mở cổng hoặc điều khiển mạch thật.
 

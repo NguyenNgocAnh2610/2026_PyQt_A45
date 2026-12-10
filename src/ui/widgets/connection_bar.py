@@ -13,7 +13,7 @@ from src.common.serial import SerialSettings, SERIAL_PARITY
 
 
 def _cpu_io(backend):
-    """The stm32 io map (CPU slave) of the profile, or None (mock adapter / test doubles)."""
+    """The CPU io map (slave ID) of the profile, or None (test doubles)."""
     return getattr(getattr(backend, 'device', None), 'io_map', None)
 
 class ConnectionDetails(QDialog):
@@ -43,8 +43,8 @@ class ConnectionDetails(QDialog):
         self.framing_group = QGroupBox('Thông số đường truyền — chỉnh trước khi kết nối')
         form = QFormLayout(self.framing_group)
         self.bits = QComboBox()
-        for value in (5, 6, 7, 8):
-            self.bits.addItem(str(value), value)
+        self.bits.addItem('8', 8)  # Modbus RTU: always 8 data bits.
+        self.bits.setEnabled(False)
         self.parity = QComboBox()
         for label, value in SERIAL_PARITY:
             self.parity.addItem(label, value)
@@ -55,8 +55,7 @@ class ConnectionDetails(QDialog):
         self.timeout.setRange(100, 10000)
         self.timeout.setSuffix(' ms')
         serial = self.backend.profile.hardware.get('serial', {})
-        for combo, key, default in ((self.bits, 'data_bits', 8), (self.parity, 'parity', 'N'),
-                                    (self.stops, 'stop_bits', 1)):
+        for combo, key, default in ((self.parity, 'parity', 'N'), (self.stops, 'stop_bits', 1)):
             index = combo.findData(serial.get(key) or default)
             combo.setCurrentIndex(max(0, index))
         self.timeout.setValue(serial.get('timeout_ms') or 1000)
@@ -139,30 +138,21 @@ class ConnectionDetails(QDialog):
         active = backend.serial_state in ('connecting', 'open')
         self.framing_group.setEnabled(not active and not backend.busy and not backend.closed)
         rtu = self.bar.adapter.currentData() == 'rtu'
-        self.bits.setEnabled(not rtu)
-        if rtu:
-            self.bits.setCurrentIndex(self.bits.findData(8))
         self.read_group.setEnabled(rtu and backend.serial_state == 'open'
                                    and not backend.serial_read_pending and not backend.closed)
         self.registers_button.setEnabled(not backend.serial_read_pending and not backend.busy and not backend.closed)
         self.slave.setEnabled(not backend.serial_read_pending)
         self.status.setText(backend.serial_detail or backend.connection)
-        result = backend.controller_result or backend.serial_result
+        result = backend.serial_result
         if result is not self._shown_result:
             self._shown_result = result
             self.output.clear()
             if result:
                 from datetime import datetime
-                if 'sample_seq' in result:
-                    lines = [f"A45 snapshot #{result['sample_seq']} · boot {result['boot_id']} · {result['source']}",
-                             'Ảnh chụp một lần; mẫu sẽ hết hạn nếu không đọc lại.']
-                    lines.extend(f"{sid}: {value:g} [{result['qualities'][sid]}]"
-                                 for sid, value in result['values'].items())
-                else:
-                    lines = [f"Phản hồi lúc {datetime.now():%H:%M:%S} · Slave {result['slave']} · FC{result['function']:02}",
-                             'Ảnh chụp một lần; không xác nhận trạng thái hiện thời sau lần đọc này.']
-                    lines.extend(f"{result['address'] + index}: {value} (0x{value:04X})"
-                                 for index, value in enumerate(result['values']))
+                lines = [f"Phản hồi lúc {datetime.now():%H:%M:%S} · Slave {result['slave']} · FC{result['function']:02}",
+                         'Ảnh chụp một lần; không xác nhận trạng thái hiện thời sau lần đọc này.']
+                lines.extend(f"{result['address'] + index}: {value} (0x{value:04X})"
+                             for index, value in enumerate(result['values']))
                 self.output.setPlainText('\n'.join(lines))
         if result is None:
             self.output.clear()

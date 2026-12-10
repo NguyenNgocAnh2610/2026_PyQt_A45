@@ -4,9 +4,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs"
-DEFAULT_PROFILE = CONFIG_DIR / "a45" / "system.json"
-POLL_MS = 200
+BENCHES_DIR = Path(__file__).resolve().parents[2] / "benches"
+DEFAULT_PROFILE = BENCHES_DIR / "a45"  # Bench folder: hardware.py + tests.yaml (+ mock.yaml).
 STALE_MS = 1000
 TRANSACTION_TIMEOUT_MS = 1000
 OPERATION_TIMEOUT_MS = 2500
@@ -34,7 +33,7 @@ class Sample:
     value: Any = None
     timestamp: float = 0.0
     quality: str = "unknown"
-    source: str = "mock"
+    source: str = ""
 
 
 @dataclass(frozen=True)
@@ -64,14 +63,9 @@ SCENARIOS = {
     "slow": "Phản hồi chậm",
     "timeout": "Timeout giao dịch",
     "disconnect": "Mất kết nối khi chạy",
-    "stale": "Dữ liệu hết hạn",
-    "protection": "Lỗi bảo vệ",
     "stop_timeout": "Không xác nhận dừng",
 }
-# The CPU reports no protection fault of the unit and no sample timestamp:
-# 'protection'/'stale' cannot be represented on the two-bank runner.
-STM32_SCENARIOS = {k: v for k, v in SCENARIOS.items() if k not in ("protection", "stale")}
 READY_SIMULATION = "Sẵn sàng · MÔ PHỎNG"
-# Real CPU answered FC03 on the open COM port (stm32 adapter only).
+# Real CPU answered FC03 on the open COM port.
 READY_REAL = "Sẵn sàng · COM THẬT"
 READY_STATES = (READY_SIMULATION, READY_REAL)

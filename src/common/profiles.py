@@ -1,8 +1,22 @@
-"""Load declarative profiles. No expressions or executable configuration."""
-import json
+"""Load and validate a bench profile.
+
+A bench is a folder ``benches/<bench>/``:
+- ``hardware.py``: ``HARDWARE = Bench(...)`` (``src/common/hardware_spec.py``). Python
+  declarations reviewed like ``src/``; this loader executes the file.
+- ``tests.yaml``: self-tests, tests, steps, limits, sequences. Data only
+  (``yaml`` safe loader, duplicate and unknown keys rejected).
+- ``mock.yaml`` (optional): simulated replies of the virtual COM port.
+They compile into the ``Profile`` dicts (system/target/hardware/fixtures) that the
+runner uses; ``validate_profile`` checks everything in one place.
+"""
+import importlib.util
 import math
+from copy import deepcopy
 from pathlib import Path
 
+import yaml
+
+from src.common.hardware_spec import Bench
 from src.common.testing import DEFAULT_PROFILE, Profile
 from src.common.config import MAX_MONITOR_CHANNELS
 
@@ -16,30 +30,151 @@ def _require(condition, where, message):
         raise ProfileError(f"{where}: {message}")
 
 
-def _read(path):
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise ProfileError(f"{path}: {error}") from error
-    _require(isinstance(value, dict) and value.get("schema_version") == 1,
-             path, "schema_version phải bằng 1")
-    return value
-
-
 def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+class _YamlLoader(yaml.SafeLoader):
+    """Safe loader that refuses a key written twice (PyYAML keeps the last one)."""
+
+
+def _unique_mapping(loader, node):
+    seen = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=True)
+        if key in seen:
+            raise yaml.constructor.ConstructorError(None, None, f"khóa bị lặp: {key}", key_node.start_mark)
+        seen.add(key)
+    return loader.construct_mapping(node, deep=True)
+
+
+_YamlLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping)
+
+
+def _read_yaml(path):
+    try:
+        with path.open(encoding="utf-8") as stream:
+            value = yaml.load(stream, Loader=_YamlLoader)
+    except (OSError, yaml.YAMLError) as error:
+        raise ProfileError(f"{path.name}: {error}") from error
+    _require(isinstance(value, dict) and value.get("schema_version") == 1, path.name, "schema_version phải bằng 1")
+    return value
+
+
+def _read_hardware(path):
+    file = path / "hardware.py"
+    _require(file.is_file(), path, "Thiếu hardware.py")
+    try:
+        spec = importlib.util.spec_from_file_location(f"bench_hardware_{path.name}", file)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        bench = getattr(module, "HARDWARE", None)
+        _require(isinstance(bench, Bench), file.name, "Phải khai báo HARDWARE = Bench(...)")
+        return bench.to_profile_dicts()
+    except ProfileError:
+        raise
+    except Exception as error:  # Any mistake in the declarations: report it, never start.
+        raise ProfileError(f"{file.name}: {type(error).__name__}: {error}") from error
+
+
+def _keys(item, allowed, where):
+    _require(isinstance(item, dict), where, "Phải là object")
+    unknown = set(item) - allowed
+    _require(not unknown, where, f"Khóa không hỗ trợ: {', '.join(sorted(map(str, unknown)))}")
+
+
+TEST_KEYS = {"id", "name", "group", "source", "power", "stop_on_fail", "preparation", "cleanup", "independence",
+             "dependencies", "issues", "notes", "steps"}
+STEP_KEYS = {"title", "set", "check", "capability", "wait_ms", "timing_basis", "issues"}
+CHECK_KEYS = {"signal", "nominal", "tolerance", "absolute", "basis"}
+
+
+def _actions(values, where):
+    """``{signal: value}`` → ``[{"signal", "value"}]`` in written order."""
+    _require(isinstance(values, dict), where, "set phải là {tín hiệu: giá trị}")
+    return [{"signal": sid, "value": value} for sid, value in values.items()]
+
+
+def _check(item, where, units):
+    """``[signal, nominal, tolerance(, basis)]`` or ``{signal, nominal, tolerance, absolute?, basis?}``."""
+    if isinstance(item, list):
+        _require(len(item) in (3, 4), where, "check dạng danh sách phải là [tín hiệu, danh định, dung sai(, căn cứ)]")
+        item = dict(zip(("signal", "nominal", "tolerance", "basis"), item))
+    else:
+        _keys(item, CHECK_KEYS, where)
+        _require("nominal" in item and "tolerance" in item, where, "check phải có nominal và tolerance (null = chưa có)")
+    check = dict(item)
+    check["unit"] = units.get(check.get("signal"))
+    return check
+
+
+def _step(item, number, where, units, defaults):
+    _keys(item, STEP_KEYS, where)
+    step = {"id": f"S{number:02}", "issues": []}
+    step.update(deepcopy(defaults))
+    step.update({key: value for key, value in item.items() if key not in ("set", "check")})
+    step["actions"] = _actions(item.get("set", {}), where)
+    checks = item.get("check", [])
+    _require(isinstance(checks, list), where, "check phải là danh sách")
+    step["checks"] = [_check(check, where, units) for check in checks]
+    return step
+
+
+def _tests(items, label, units, test_defaults, step_defaults, numbered):
+    _require(isinstance(items, list) and items, label, "Danh sách bài trống")
+    tests = []
+    for index, item in enumerate(items, 1):
+        where = str(item.get("id", f"{label}[{index}]")) if isinstance(item, dict) else f"{label}[{index}]"
+        _keys(item, TEST_KEYS, where)
+        test = {"dependencies": [], "issues": []}
+        test.update(deepcopy(test_defaults))
+        test.update({key: value for key, value in item.items() if key != "steps"})
+        if numbered:
+            test["number"] = index
+        steps = item.get("steps")
+        _require(isinstance(steps, list) and steps, where, "Bài không có bước")
+        test["steps"] = [_step(step, number, f"{where}/S{number:02}", units, step_defaults)
+                         for number, step in enumerate(steps, 1)]
+        tests.append(test)
+    return tests
+
+
+def _compile_tests(document, units):
+    """tests.yaml → (target dict, diagnostics list)."""
+    _keys(document, {"schema_version", "target", "defaults", "sequences", "diagnostics", "tests"}, "tests.yaml")
+    defaults = document.get("defaults", {})
+    _keys(defaults, {"test", "step"}, "tests.yaml/defaults")
+    test_defaults, step_defaults = defaults.get("test", {}), defaults.get("step", {})
+    _keys(test_defaults, TEST_KEYS - {"id", "name", "steps"}, "defaults.test")
+    _keys(step_defaults, STEP_KEYS - {"title", "set", "check"}, "defaults.step")
+    sequences = {}
+    for name, item in (document.get("sequences") or {}).items():
+        _keys(item, {"basis", "set"}, f"sequences.{name}")
+        sequences[name] = {"basis": item.get("basis"), "actions": _actions(item.get("set", {}), f"sequences.{name}")}
+    target = dict(document.get("target") or {})
+    _require("tests" not in target and "sequences" not in target, "tests.yaml/target", "tests/sequences đặt ở cấp gốc")
+    target.update(schema_version=1, sequences=sequences,
+                  tests=_tests(document.get("tests"), "tests", units, test_defaults, step_defaults, True))
+    diagnostics = _tests(document.get("diagnostics"), "diagnostics", units, {}, step_defaults, False)
+    return target, diagnostics
+
+
 def load_profile(path=DEFAULT_PROFILE):
+    """Load ``benches/<bench>/`` (a file inside it is accepted too)."""
     path = Path(path).resolve()
-    system = _read(path)
-    documents = []
-    for key in ("target_file", "hardware_file", "fixtures_file"):
-        _require(isinstance(system.get(key), str), path, f"Thiếu {key}")
-        child = (path.parent / system[key]).resolve()
-        _require(child.is_relative_to(path.parent), key, "File phải nằm trong thư mục cấu hình")
-        documents.append(_read(child))
-    profile = Profile(system, *documents, path)
+    if path.is_file():
+        path = path.parent
+    _require(path.is_dir(), path, "Không có thư mục giá thử")
+    system, hardware = _read_hardware(path)
+    units = {signal["id"]: signal["unit"] for signal in system["signals"]}
+    _require((path / "tests.yaml").is_file(), path, "Thiếu tests.yaml")
+    try:
+        target, diagnostics = _compile_tests(_read_yaml(path / "tests.yaml"), units)
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ProfileError(f"tests.yaml: cấu trúc không hợp lệ: {error}") from error
+    system.update(schema_version=1, diagnostics=diagnostics)
+    fixtures = _read_yaml(path / "mock.yaml") if (path / "mock.yaml").is_file() else {}
+    profile = Profile(system, target, hardware, fixtures, path)
     validate_profile(profile)
     return profile
 
@@ -83,33 +218,20 @@ def _validate_profile(profile):
     for role, sid in system.get("status_signals", {}).items():
         _require(role in ("ready", "output", "fault") and sid in signals, "status_signals", f"Vai trò/tín hiệu không hợp lệ: {role}/{sid}")
     _require(isinstance(capabilities, list), "hardware", "capabilities phải là danh sách")
-    adapter = hardware.get("adapter")
-    _require(adapter in ("mock", "stm32"), "hardware.adapter",
-             "Chỉ hỗ trợ mock (A45 v1 cũ) hoặc stm32 (hai mảng CPU STM32)")
     from src.common.stm32 import cpu_map_for
     try:
         cpu_map = cpu_map_for(hardware)
     except ValueError as error:
         raise ProfileError(f"hardware.cpu_map: {error}") from error
     _require(hardware.get("production_ready") is False, "hardware", "Đường chạy thật chưa được phê duyệt")
-    from src.protocol import WireCodec
-    from src.common.wire import COMMIT_REGISTER, REQUEST_MAILBOX, RESPONSE_MAILBOX
-    _require(hardware.get('registers') == dict(commit=COMMIT_REGISTER,
-             request_mailbox=REQUEST_MAILBOX, response_mailbox=RESPONSE_MAILBOX),
-             'hardware.registers', 'Địa chỉ mailbox phải đúng hợp đồng A45 v1')
-    try:
-        WireCodec(profile)  # Legacy A45 v1 diagnostics still use this codec.
-    except ValueError as error:
-        raise ProfileError(f'hardware.wire_signals: {error}') from error
     sequences = target.get("sequences", {})
-    if adapter == "stm32":
-        _validate_stm32_io(hardware.get("stm32_io"), signals, cpu_map)
-        _require(isinstance(sequences, dict) and sequences, "target.sequences", "Thiếu trình tự chuẩn bị/kết thúc")
-        for name, sequence in sequences.items():
-            where = f"sequences.{name}"
-            _require(isinstance(sequence, dict) and isinstance(sequence.get("basis"), str), where, "Thiếu basis")
-            _require(isinstance(sequence.get("actions"), list), where, "actions phải là danh sách")
-            _check_actions(sequence["actions"], signals, where)
+    _validate_stm32_io(hardware.get("stm32_io"), signals, cpu_map)
+    _require(isinstance(sequences, dict) and sequences, "target.sequences", "Thiếu trình tự chuẩn bị/kết thúc")
+    for name, sequence in sequences.items():
+        where = f"sequences.{name}"
+        _require(isinstance(sequence, dict) and isinstance(sequence.get("basis"), str), where, "Thiếu basis")
+        _require(isinstance(sequence.get("actions"), list), where, "actions phải là danh sách")
+        _check_actions(sequence["actions"], signals, where)
     for tests, label in ((target.get("tests"), "target.tests"), (system.get("diagnostics"), "system.diagnostics")):
         _require(isinstance(tests, list) and tests, label, "Danh sách bài trống")
         ids = [test.get("id") for test in tests]
@@ -123,17 +245,13 @@ def _validate_profile(profile):
             deps = test.get("dependencies")
             _require(isinstance(deps, list) and all(d in ids for d in deps), tid, "Tham chiếu bài phụ thuộc sai")
             graph[tid] = deps
-            if adapter == "mock":
-                _require(test.get("preparation") == "mock_baseline" and test.get("cleanup") == "mock_safe", tid, "Thiếu chuẩn bị/kết thúc mô phỏng")
-            else:
-                _require(test.get("preparation") in sequences and test.get("cleanup") in sequences, tid,
-                         "preparation/cleanup phải là ID trong target.sequences")
+            _require(test.get("preparation") in sequences and test.get("cleanup") in sequences, tid,
+                     "preparation/cleanup phải là ID trong target.sequences")
             _require(test.get("independence") in ("mock_only", "verified", "unknown"), tid, "Thiếu chính sách phụ thuộc")
             _require(isinstance(test.get("stop_on_fail", False), bool), tid, "stop_on_fail phải là true/false")
             # Supplies held between tests: 'establish' tests switch them on and
             # leave them on; 'require' tests run only while they are held.
             _require(test.get("power") in (None, "establish", "require"), tid, "power phải là establish hoặc require")
-            _require(test.get("power") is None or adapter == "stm32", tid, "power chỉ dùng với adapter stm32")
             _require(isinstance(test.get("steps"), list) and test["steps"], tid, "Bài không có bước")
             step_ids = set()
             for step in test["steps"]:
@@ -169,17 +287,7 @@ def _validate_profile(profile):
 
         for tid in ids:
             visit(tid)
-    if adapter == "stm32":
-        _validate_stm32_plan(profile)
-        return
-    _require(isinstance(profile.fixtures.get("cases"), dict), "fixtures", "Thiếu cases")
-    for test in profile.tests + profile.diagnostics:
-        for step in test["steps"]:
-            key = f"{test['id']}/{step['id']}"
-            case = profile.fixtures["cases"].get(key)
-            _require(isinstance(case, dict), key, "Thiếu fixture mô phỏng")
-            for check in step["checks"]:
-                _require(_number(case.get(check["signal"])), key, "Fixture thiếu/sai giá trị đo")
+    _validate_stm32_plan(profile)
 
 
 def _check_actions(actions, signals, where):
@@ -199,9 +307,7 @@ def _validate_stm32_io(io, signals, cpu_map):
     """Structure of the runner map for one CPU firmware; semantics stay 'assumed'."""
     from src.common.stm32 import IO_STATUSES
     where = "hardware.stm32_io"
-    _require(isinstance(io, dict), where, "Thiếu ánh xạ thanh ghi cho adapter stm32")
-    _require("extra_write_registers" not in io, where,
-             "extra_write_registers đã bỏ (chỉ dành cho CPUv1.0); dùng thanh ghi có sẵn trong bản đồ CPU")
+    _require(isinstance(io, dict), where, "Thiếu ánh xạ thanh ghi CPU")
     writable = set(cpu_map.bench_writable)
     _require(_int(io.get("slave"), 1, 247), where, "slave phải từ 1 đến 247")
     mux_registers = io.get("mux_registers") or [io.get("mux_register")]
@@ -393,9 +499,7 @@ def specification_issues(test):
 
 
 def stm32_unsupported(profile, test):
-    """Reasons the CPU register map cannot run this test (empty for mock adapter)."""
-    if profile.hardware.get("adapter") != "stm32":
-        return []
+    """Reasons the CPU register map cannot run this test (empty = runnable)."""
     actions, signals = _test_io(profile, test)
     return stm32_io_map(profile).unsupported(actions, signals)
 
@@ -418,7 +522,5 @@ def stm32_unverified(profile, test):
     """Mapping entries a test uses that were not checked on the bench yet.
 
     Real-hardware runs are allowed only when this is empty (AGENTS.md)."""
-    if profile.hardware.get("adapter") != "stm32":
-        return ["adapter mock không có đường chạy mạch thật"]
     actions, signals = _test_io(profile, test)
     return stm32_io_map(profile).verification(actions, signals)

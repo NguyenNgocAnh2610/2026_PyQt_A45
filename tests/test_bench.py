@@ -1,6 +1,5 @@
 """Behavior tests: reusable profiles, execution, failures and persistence."""
 from copy import deepcopy
-from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -9,52 +8,108 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtTest import QTest, QSignalSpy
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from PySide6.QtQuickWidgets import QQuickWidget
 
 from src.backend import Backend, evaluate
 from src.common.profiles import load_profile, validate_profile, ProfileError, specification_issues
 from src.common.testing import Mode, Sample
-from src.communication import Communication, Request
-from src.protocol import decode_snapshot
 from src.storage import read_session
 from src.ui.main_window import MainWindow
 
 
+# Second bench in the bench-folder format: no A45/1101K IDs, another
+# connector, slave, units and test dependencies. Every runner test that does
+# not need the A45 bench runs on it (``alternative_profile``).
+SECOND_HARDWARE = '''
+from src.common.hardware_spec import ASSUMED, Adc, Bench, Link, Matrix, Relay, Source, Status
+
+HARDWARE = Bench(
+    id='thermal', name='TRẠM NHIỆT DEMO', subtitle='DEMO', connector='J1', slave=5,
+    di_update_ms=50, break_ms=50,
+    statuses=(Status('ready', 'Sẵn sàng'),),
+    measures=(),
+    adcs=(Adc(3, 'ADC3_val', mux=0, unit='°C', group='Cảm biến', status=ASSUMED),
+          Adc(4, 'ADC3_val', mux=1, unit='°C', group='Cảm biến', status=ASSUMED)),
+    relays=(Relay('heater', 'Bật sưởi', bits=0, status=ASSUMED),
+            Relay('cooler', 'Bật làm mát', bits=1, status=ASSUMED)),
+    link=Link('link', 'Truyền thông'),
+    matrix_boards=(Matrix(6, 'Bo đặt mức', ('Matrix0', 'Matrix1'), inputs={1: 'P5V', 2: 'GND'}, outputs={1: 7},
+                          status=ASSUMED),),
+    sources={'P5V': Source('+5 V', 5), 'GND': Source('Đất', 0)},
+)
+'''
+SECOND_TESTS = '''
+schema_version: 1
+target: {id: sensor, name: Cảm biến nhiệt}
+defaults:
+  test: {preparation: none, cleanup: safe_state, independence: mock_only}
+  step: {capability: stimulate_measure, wait_ms: 0}
+sequences:
+  none: {basis: Không thao tác.}
+  safe_state: {basis: Trạng thái an toàn.}
+diagnostics:
+  - id: health
+    name: Truyền thông
+    group: Tự kiểm tra
+    source: Demo
+    preparation: none
+    cleanup: safe_state
+    independence: mock_only
+    steps:
+      - title: Đọc FC03
+        capability: diagnose
+        check: [[link, 1, 0]]
+tests:
+  - id: T1
+    name: Sưởi
+    group: Nhiệt
+    source: Demo
+    steps:
+      - title: Bật sưởi
+        set: {heater: 1}
+        check: [[j1_3, 20, 0.5]]
+  - id: T2
+    name: Sưởi và mức 5 V
+    group: Nhiệt
+    source: Demo
+    dependencies: [T1]
+    steps:
+      - title: Bật sưởi, 5 V vào chân 7
+        set: {heater: 1, set_7: 5}
+        check: [[j1_3, 30, 0.5]]
+  - id: T3
+    name: Làm mát
+    group: Nhiệt
+    source: Demo
+    steps:
+      - title: Bật làm mát
+        set: {cooler: 1}
+        check: [[j1_4, -5, 0.5]]
+'''
+SECOND_MOCK = '''
+schema_version: 1
+stm32_timing: {loop_ms: 0}
+stm32_cases:
+  - {when: {heater: 1}, measure: {j1_3: 20.25}}
+  - {when: {heater: 1, set_7: 5}, measure: {j1_3: 29.75}}
+  - {when: {cooler: 1}, measure: {j1_4: -5.25}}
+'''
+
+
+def write_bench(folder, hardware=SECOND_HARDWARE, tests=SECOND_TESTS, mock=SECOND_MOCK):
+    """Bench folder in ``folder``; ``None`` leaves a file out."""
+    for name, content in (('hardware.py', hardware), ('tests.yaml', tests), ('mock.yaml', mock)):
+        if content is not None:
+            Path(folder, name).write_text(content, encoding='utf-8')
+    return Path(folder)
+
+
 def alternative_profile():
-    """Second system: no A45/1101K test or signal IDs used by the engine."""
-    profile = deepcopy(load_profile())
-    profile.system.update(id="thermal-fixture", name="Trạm nhiệt DEMO")
-    profile.system["signals"] = [
-        dict(id="temperature", label="Nhiệt độ", group="Cảm biến", unit="°C", kind="number", source="measured", decimals=1, stale_ms=1000, chart=True, states={}),
-        dict(id="setpoint", label="Giá trị yêu cầu", group="Điều khiển", unit="°C", kind="number", source="derived", decimals=1, stale_ms=1000, chart=True, states={}),
-        dict(id="trip", label="Bảo vệ nhiệt", group="Trạng thái", unit="", kind="boolean", source="confirmed", decimals=0, stale_ms=1000, chart=False, states={"0": {"label": "OK", "color": "#00ff00"}, "1": {"label": "TRIP", "color": "#ff0000"}}),
-    ]
-    profile.system["status_signals"] = {"fault": "trip"}
-    profile.target.update(id="thermal", name="Cảm biến nhiệt")
-    profile.target["tests"] = []
-    profile.fixtures["cases"] = {}
-    for tid, nominal, deps in [("T1", 20.0, []), ("T2", 30.0, ["T1"]), ("T3", -5.0, [])]:
-        step = dict(id="sample", title="Đo nhiệt độ", capability="stimulate_measure", actions=[{"signal": "setpoint", "value": nominal}],
-                    wait_ms=0, issues=[], checks=[dict(signal="temperature", nominal=nominal, tolerance=.5, unit="°C")])
-        test = dict(id=tid, name=f"Bài {tid}", source="Fixture độc lập", group="Nhiệt", dependencies=deps,
-                    independence="mock_only", preparation="mock_baseline", cleanup="mock_safe", issues=[], steps=[step])
-        profile.target["tests"].append(test)
-    # Explicit independent observations, not derived at evaluation time.
-    profile.fixtures["cases"].update({"T1/sample": {"temperature": 20.25}, "T2/sample": {"temperature": 29.75}, "T3/sample": {"temperature": -5.25}})
-    diag = deepcopy(profile.target["tests"][0])
-    diag.update(id="health", name="Tự kiểm tra mô phỏng")
-    profile.system["diagnostics"] = [diag]
-    profile.fixtures["cases"]["health/sample"] = {"temperature": 20.25}
-    profile.hardware['wire_signals'] = {'temperature': 1, 'setpoint': 2, 'trip': 3}
-    # Second system keeps the legacy mock adapter: both runner paths stay covered.
-    profile.hardware['adapter'] = 'mock'
-    profile.hardware.pop('stm32_io')
-    profile.target.pop('sequences')
-    profile.fixtures.pop('stm32_cases')
-    validate_profile(profile)
-    return profile
+    """Second system (bench folder above), loaded from a temporary folder."""
+    with tempfile.TemporaryDirectory() as folder:
+        return load_profile(write_bench(folder))
 
 
 class ProfileTests(unittest.TestCase):
@@ -67,7 +122,12 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual({t['id'] for t in p.tests if specification_issues(t)}, set())
         self.assertEqual(sum(s['wait_ms'] for s in p.tests[0]['steps'][:2]), 120000)  # 36 V for 2 minutes.
         self.assertEqual(p.tests[15]['steps'][0]['checks'][0]['signal'], 'xp1_26')
-        self.assertGreater(len(p.target['source_paragraphs']), 100)
+        self.assertEqual([t['number'] for t in p.tests], list(range(1, 25)))
+        self.assertTrue(p.target['source_file'])
+        # Units, step IDs and defaults are filled in by the loader.
+        self.assertEqual(p.tests[0]['steps'][2]['checks'][0]['unit'], 'V')
+        self.assertEqual([s['id'] for s in p.tests[0]['steps']], ['S01', 'S02', 'S03'])
+        self.assertEqual((p.tests[3]['cleanup'], p.tests[3]['steps'][0]['wait_ms']), ('safe_state', 250))
 
     def test_invalid_reference_duplicate_cycle_unit_and_hardware_are_rejected(self):
         mutations = [
@@ -79,7 +139,8 @@ class ProfileTests(unittest.TestCase):
             lambda p: p.tests[0]['steps'][0].update(capability='missing'),
             lambda p: p.tests[0].update(dependencies=['T2']),
             lambda p: p.hardware.update(production_ready=True),
-            lambda p: p.hardware.update(adapter='rtu'),
+            lambda p: p.hardware['stm32_io'].update(slave=0),
+            lambda p: p.tests[2]['steps'][0]['checks'][0].update(signal='heater'),  # Output, not an input.
         ]
         for mutation in mutations:
             p = alternative_profile()
@@ -87,15 +148,36 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ProfileError):
                 validate_profile(p)
 
-    def test_second_profile_loads_from_json_without_code_changes(self):
-        p = alternative_profile()
+    def test_second_bench_folder_loads_without_code_changes(self):
         with tempfile.TemporaryDirectory() as folder:
-            p.system.update(target_file='target.json', hardware_file='hardware.json', fixtures_file='mock.json')
-            for name, content in [('system.json', p.system), ('target.json', p.target), ('hardware.json', p.hardware), ('mock.json', p.fixtures)]:
-                Path(folder, name).write_text(json.dumps(content), encoding='utf-8')
-            loaded = load_profile(Path(folder, 'system.json'))
-            self.assertEqual(loaded.system['id'], 'thermal-fixture')
-            self.assertEqual(len(loaded.signals), 3)
+            loaded = load_profile(write_bench(folder))
+            self.assertEqual(loaded.system['id'], 'thermal')
+            self.assertEqual([s['id'] for s in loaded.signals],
+                             ['ready', 'j1_3', 'j1_4', 'set_7', 'heater', 'cooler', 'link'])
+            self.assertEqual(loaded.tests[0]['steps'][0]['checks'][0]['unit'], '°C')
+            self.assertEqual(loaded.hardware['stm32_io']['slave'], 5)
+            self.assertEqual(loaded.path, Path(folder).resolve())
+            self.assertEqual(load_profile(Path(folder, 'tests.yaml')).system['id'], 'thermal')  # File → its folder.
+
+    def test_bench_folder_errors_are_reported_not_guessed(self):
+        cases = [
+            ({'tests.yaml': SECOND_TESTS.replace('    name: Sưởi', '   name: Sưởi')}, 'line'),     # Indentation.
+            ({'tests.yaml': SECOND_TESTS.replace('{heater: 1, set_7: 5}', '{heater: 1, heater: 0}')}, 'lặp'),
+            ({'tests.yaml': SECOND_TESTS.replace('wait_ms: 0}', 'wait_sm: 0}')}, 'wait_sm'),          # Typo.
+            ({'tests.yaml': SECOND_TESTS.replace('[[j1_3, 20, 0.5]]', '[[j1_3, 20]]')}, 'danh sách'),
+            ({'tests.yaml': SECOND_TESTS.replace('[[j1_3, 20, 0.5]]', '[[j1_9, 20, 0.5]]')}, 'j1_9'),
+            ({'tests.yaml': SECOND_TESTS.replace('schema_version: 1', 'schema_version: 2')}, 'schema_version'),
+            ({'hardware.py': SECOND_HARDWARE.replace("slave=5", "slave=5, nope=1")}, 'nope'),
+            ({'hardware.py': 'HARDWARE = None\n'}, 'HARDWARE'),
+            ({'hardware.py': None}, 'hardware.py'),
+            ({'tests.yaml': None}, 'tests.yaml'),
+        ]
+        for files, text in cases:
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as folder:
+                path = write_bench(folder, **{name.split('.')[0]: content for name, content in files.items()})
+                with self.assertRaises(ProfileError) as raised:
+                    load_profile(path)
+                self.assertIn(text, str(raised.exception))
 
     def test_boundaries_negative_values_and_missing_criteria(self):
         check = {'nominal': -9, 'tolerance': .2}
@@ -104,11 +186,6 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(evaluate(check, Sample(-9, 1, 'valid'), 10, 1000)[0], 'ERROR')
         self.assertEqual(evaluate({'nominal': 9, 'tolerance': None}, Sample(9, 10, 'valid'), 10, 1000)[0], 'Chưa đánh giá')
         self.assertEqual(evaluate(check, None, 10, 1000)[0], 'ERROR')
-
-    def test_malformed_adapter_response_rejected(self):
-        for payload in [{}, {'values': {'a': float('nan')}, 'timestamp': 1}, {'values': {'unknown': 1}, 'timestamp': 1}]:
-            with self.assertRaises(ValueError):
-                decode_snapshot(payload, {'a'})
 
 
 class BenchTests(unittest.TestCase):
@@ -135,6 +212,22 @@ class BenchTests(unittest.TestCase):
         backend.connect_device()
         self.wait(lambda: backend.connection == 'Sẵn sàng · MÔ PHỎNG')
         return backend
+
+    def test_second_bench_folder_runs_self_test_and_auto_in_simulation(self):
+        folder = Path(self.temp.name, 'thermal')
+        folder.mkdir()
+        profile = load_profile(write_bench(folder))
+        for mode, expected in ((Mode.SELF, {'health': 'PASS'}), (Mode.AUTO, {'T1': 'PASS', 'T2': 'PASS', 'T3': 'PASS'})):
+            b = Backend(profile, storage_dir=self.temp.name)
+            self.backends.append(b)
+            b.configure(serial_number='SAMPLE-002', time_scale=60.0, mode=mode)
+            b.connect_device()
+            self.wait(lambda: b.connection == 'Sẵn sàng · MÔ PHỎNG')
+            self.assertTrue(b.start())
+            self.wait(lambda: not b.busy and not b.store.busy, 20000)
+            self.assertEqual({a['test_id']: a['status'] for a in b.session['attempts']}, expected)
+        measured = b.session['attempts'][0]['measurements'][0]
+        self.assertEqual((measured['signal'], measured['value'], measured['unit']), ('j1_3', 20.25, '°C'))
 
     def tearDown(self):
         for b in self.backends:
@@ -197,8 +290,7 @@ class BenchTests(unittest.TestCase):
         self.run_done(b)
         self.assertEqual(b.attempt['status'], 'BLOCKED')
         self.assertEqual(b.session['verdict'], 'Chưa đầy đủ')
-        self.assertIsNone(b.device.communication.transport.last_case)
-        # A45 uses the STM32 runner: a BLOCKED test writes nothing to the banks.
+        # A BLOCKED test writes nothing to the banks.
         written = b.device.stm32_simulator.mod_buf_to_write
         self.assertEqual(written, [0] * len(written))
 
@@ -212,7 +304,7 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(b.test['id'], 'T1')
         self.wait(lambda: not b.busy)
 
-    def test_pause_and_resume_on_mock_adapter_rerun_the_test(self):
+    def test_pause_and_resume_rerun_the_test(self):
         profile = alternative_profile()
         profile.tests[0]['steps'][0]['wait_ms'] = 600000
         b = self.backend(profile)
@@ -228,12 +320,14 @@ class BenchTests(unittest.TestCase):
         self.assertEqual([a['status'] for a in b.session['attempts']], ['PAUSED', 'PASS'])
         self.assertEqual(b.session['verdict'], 'PASS')
 
-    def test_ack_does_not_mean_output_confirmed_and_stop_waits_for_confirmation(self):
-        b = self.backend()
+    def test_ack_does_not_mean_output_confirmed_and_stop_waits_for_cleanup(self):
+        profile = alternative_profile()
+        profile.tests[0]['steps'][0]['wait_ms'] = 600000
+        b = self.backend(profile)
         b.configure(mode=Mode.MANUAL)
         b.start()
-        self.wait(lambda: b.phase == 'apply_confirm')
-        self.assertNotEqual(b.confirmed, b.token)
+        self.wait(lambda: b.phase == 'settling')
+        self.assertIn('chưa xác nhận đầu ra', b.attempt['transactions'][-1]['note'])
         b.stop()
         self.assertTrue(b.busy)
         self.assertEqual(b.session['state'], 'stopping')
@@ -244,7 +338,7 @@ class BenchTests(unittest.TestCase):
     def test_timeout_does_not_retry_write_or_resume_on_reconnect(self):
         b = self.backend()
         b.configure(mode=Mode.MANUAL, scenario='timeout')
-        with patch.object(b.device, 'apply', wraps=b.device.apply) as apply:
+        with patch.object(b.device, 'bench_apply', wraps=b.device.bench_apply) as apply:
             self.run_done(b)
             self.assertEqual(apply.call_count, 1)
         self.assertEqual(b.session['verdict'], 'ERROR')
@@ -255,34 +349,25 @@ class BenchTests(unittest.TestCase):
         self.assertFalse(b.busy)
         self.assertEqual(b.session['verdict'], 'ERROR')
 
-    def test_disconnect_stale_and_protection_stop_without_false_pass(self):
-        for scenario in ('disconnect', 'stale', 'protection'):
-            with self.subTest(scenario=scenario):
-                b = self.backend()
-                b.configure(mode=Mode.MANUAL, scenario=scenario)
-                self.run_done(b)
-                self.assertEqual(b.session['verdict'], 'ERROR')
-                self.assertFalse(b.attempt['cleanup_confirmed'])
-                self.assertTrue(all(s.quality != 'valid' for s in b.samples.values()))
-                b.shutdown()
+    def test_disconnect_stops_without_false_pass(self):
+        b = self.backend()
+        b.configure(mode=Mode.MANUAL, scenario='disconnect')
+        self.run_done(b)
+        self.assertEqual(b.session['verdict'], 'ERROR')
+        self.assertFalse(b.attempt['cleanup_confirmed'])
+        self.assertTrue(all(s.quality != 'valid' for s in b.samples.values()))
 
     def test_stop_timeout_and_shutdown_are_bounded(self):
-        b = self.backend()
+        profile = alternative_profile()
+        profile.tests[0]['steps'][0]['wait_ms'] = 600000
+        b = self.backend(profile)
         b.configure(mode=Mode.MANUAL, scenario='stop_timeout')
         b.start()
-        self.wait(lambda: b.phase == 'apply_confirm')
+        self.wait(lambda: b.phase == 'settling')
         b.shutdown()
-        self.wait(lambda: b.closed, 4000)
+        self.wait(lambda: b.closed, 10000)
         self.assertEqual(b.session['verdict'], 'ERROR')
-        self.assertFalse(b.device.communication.queue)
-        self.assertFalse(b._poll.isActive())
         self.assertFalse(b._tick_timer.isActive())
-
-    def test_old_epoch_callback_cannot_update_new_session(self):
-        b = self.backend()
-        before = deepcopy(b.samples)
-        b._received(Request(999, 'snapshot', {}, 2, b.epoch - 1), {'timestamp': time.monotonic(), 'values': {'temperature': 999}}, '')
-        self.assertEqual(b.samples, before)
 
     def test_serial_required_and_incomplete_checkpoint_recovered_without_execution(self):
         b = self.backend()
@@ -314,14 +399,6 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(b.store.status, 'Đã lưu')
         self.assertTrue(b.new_session())
 
-    def test_unknown_or_stale_readiness_cannot_start(self):
-        b = self.backend()
-        b._poll.stop()
-        b.samples['trip'] = Sample(0, time.monotonic() - 5, 'valid')
-        self.assertFalse(b.start())
-        b.samples['trip'] = Sample(1, time.monotonic(), 'valid')
-        self.assertFalse(b.start())
-
     def test_standard_wait_is_scaled_only_in_mock_and_gui_remains_responsive(self):
         profile = alternative_profile()
         profile.tests[0]['steps'][0]['wait_ms'] = 120000
@@ -338,29 +415,13 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(b.session['verdict'], 'PASS')
         self.assertEqual(b.session['time_scale'], 60)
 
-    def test_queue_coalesces_polling_and_prioritizes_finish(self):
-        c = Communication(alternative_profile())
-        spy = QSignalSpy(c.completed)
-        c.submit('connect')
-        self.wait(lambda: spy.count() == 1)
-        c.submit('apply', {'token': '00000000-0000-0000-0000-000000000001', 'case': 'T1/sample'})
-        self.wait(lambda: c.active is not None)
-        for _ in range(100):
-            c.submit('snapshot', priority=2)
-        c.submit('finish', {'token': '00000000-0000-0000-0000-000000000002'}, priority=0)
-        self.assertEqual(len(c.queue), 2)
-        self.wait(lambda: spy.count() == 4)
-        self.assertEqual([spy.at(i)[0].operation for i in range(4)], ['connect', 'apply', 'finish', 'snapshot'])
-        self.assertEqual(c.max_inflight, 1)
-        c.close()
-
     def test_second_system_renders_qml_and_filters_without_altering_data(self):
         b = self.backend()
         w = MainWindow('test', backend=b)
         self.windows.append(w)
         w.show()
         self.wait(lambda: w.qml.status() == QQuickWidget.Ready)
-        self.assertEqual(b.signal_model.rowCount(), 3)
+        self.assertEqual(b.signal_model.rowCount(), 7)
         self.assertEqual(len(w.tree_items), 3)
         w.group_combo.setCurrentText('Cảm biến')
         before = deepcopy(b.samples)
@@ -373,7 +434,6 @@ class BenchTests(unittest.TestCase):
         b.start()
         w.close()
         self.wait(lambda: b.closed)
-        self.assertFalse(b._poll.isActive())
 
 
 if __name__ == '__main__':

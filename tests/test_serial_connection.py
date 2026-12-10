@@ -12,6 +12,7 @@ from PySide6.QtSerialBus import QModbusDevice, QModbusDataUnit, QModbusPdu, QMod
 from PySide6.QtSerialPort import QSerialPort
 
 from src.common.serial import SerialSettings
+from src.common.testing import READY_REAL, READY_SIMULATION
 from src.communication import SerialConnection
 from src.protocol import make_read_unit
 
@@ -121,65 +122,13 @@ class FakeRtu(QObject):
         return reply
 
 
-class FakeUart(QObject):
-    errorOccurred = Signal(object)
-    readyRead = Signal()
-    bytesWritten = Signal(int)
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.is_open = False
-        self.data = b''
-
-    def setPortName(self, value):
-        self.port = value
-
-    def setReadBufferSize(self, value):
-        self.buffer_size = value
-
-    def setBaudRate(self, value):
-        self.baud = value
-        return True
-
-    def setDataBits(self, value):
-        self.bits = value
-        return True
-
-    def setParity(self, value):
-        self.parity = value
-        return True
-
-    def setStopBits(self, value):
-        self.stops = value
-        return True
-
-    def setFlowControl(self, value):
-        self.flow = value
-        return True
-
-    def open(self, mode):
-        self.errorOccurred.emit(QSerialPort.NoError)
-        self.is_open = True
-        return True
-
-    def close(self):
-        self.is_open = False
-
-    def errorString(self):
-        return 'USB removed'
-
-    def readAll(self):
-        result, self.data = self.data, b''
-        return result
-
-
 class SerialTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.link = SerialConnection(rtu_factory=FakeRtu, uart_factory=FakeUart)
+        self.link = SerialConnection(rtu_factory=FakeRtu)
         self.settings = SerialSettings('rtu', 'COM_TEST', 19200, parity='E', stop_bits=2)
 
     def tearDown(self):
@@ -304,24 +253,12 @@ class SerialTests(unittest.TestCase):
         self.assertEqual(spy.count(), 2)
         self.assertIsNone(spy.at(1)[0])
 
-    def test_uart_receive_disconnect_and_unplug(self):
-        self.link.open(SerialSettings('uart', 'COM_TEST', 9600))
-        client = self.link.client
-        spy = QSignalSpy(self.link.received)
-        self.assertTrue(client.is_open)
-        client.data = b'\x01\x03'
-        client.readyRead.emit()
-        self.assertEqual(spy.at(0)[0], b'\x01\x03')
-        client.errorOccurred.emit(QSerialPort.ResourceError)
-        self.assertEqual(self.link.state, 'error')
-        self.assertFalse(client.is_open)
-
     def test_validation_rejects_broadcast_bad_framing_and_overflow(self):
         for values in ((0, 3, 0, 1), (248, 3, 0, 1), (1, 6, 0, 1),
                        (1, 3, -1, 1), (1, 3, 65535, 2), (1, 3, 0, 126)):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 make_read_unit(*values)
-        for changes in ({'baudrate': 0}, {'parity': 'X'}, {'data_bits': 7},
+        for changes in ({'baudrate': 0}, {'parity': 'X'}, {'data_bits': 7}, {'adapter': 'uart'},
                         {'stop_bits': 3}, {'port': ''}, {'timeout_ms': 0}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 SerialSettings(**(dict(adapter='rtu', port='COM_TEST', baudrate=9600) | changes))
@@ -342,7 +279,7 @@ class SerialBackendTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_mock_to_serial_read_timeout_and_shutdown(self):
+    def test_simulation_to_serial_read_timeout_and_shutdown(self):
         from src.backend import Backend
         from tests.test_bench import alternative_profile
         with tempfile.TemporaryDirectory() as folder:
@@ -351,24 +288,31 @@ class SerialBackendTests(unittest.TestCase):
                 backend = Backend(alternative_profile(), storage_dir=folder)
             try:
                 backend.connect_device()
-                QTest.qWait(150)
-                self.assertTrue(backend.samples)
+                deadline = time.monotonic() + 3
+                while backend.connection != READY_SIMULATION and time.monotonic() < deadline:
+                    QTest.qWait(20)
+                self.assertEqual(backend.connection, READY_SIMULATION)
                 backend.connect_serial(SerialSettings('rtu', 'COM_TEST', 9600))
-                self.assertEqual(backend.connection, 'Đã mở COM_TEST')
+                # Opening the port verifies the CPU with one FC03 (no write).
+                self.assertEqual(backend.connection, 'Đang xác minh STM32 thật')
                 self.assertFalse(backend.can_start)
-                self.assertFalse(backend._poll.isActive())
-                self.assertTrue(all(s.quality == 'stale' for s in backend.samples.values()))
-                backend.read_serial_registers(1, 3, 0, 1)
+                QTest.qWait(50)
+                link = backend.device.serial_connection
+                self.assertEqual([r.unit.startAddress() for r in link.client.requests], [1])
+                link.reply.finish()
+                QTest.qWait(50)
+                self.assertEqual(backend.connection, READY_REAL)
+                backend.read_serial_registers(5, 3, 0, 1)
                 backend.device.serial_connection.reply.finish()
                 self.assertIsNotNone(backend.serial_result)
-                backend.read_serial_registers(1, 3, 0, 1)
+                backend.read_serial_registers(5, 3, 0, 1)
                 self.assertIsNone(backend.serial_result)
                 backend.device.serial_connection.reply.finish(QModbusDevice.TimeoutError)
                 self.assertIsNone(backend.serial_result)
                 self.assertFalse(backend.serial_read_pending)
                 self.assertEqual(backend.serial_state, 'error')
                 backend.connect_serial(SerialSettings('rtu', 'COM_TEST', 9600))
-                backend.read_serial_registers(1, 3, 0, 1)
+                backend.read_serial_registers(5, 3, 0, 1)
                 client = backend.device.serial_connection.client
                 backend.shutdown()
                 self.assertTrue(client.disconnected)

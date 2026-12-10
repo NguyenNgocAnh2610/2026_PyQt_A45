@@ -101,11 +101,11 @@ CPU_V11 = CpuMap(
     uart_buffers=(('DataR1', 27, 5), ('DataR2', 32, 5), ('DataR3', 37, 8), ('DataR4', 45, 5)),
     notes=('CPUv1.1 For DK_QDT, bản đồ gom nhóm 2026-11-25: MUX…MUX4 11–14, Power 15, Matrix 4 bo 21–28, CDT 29; '
            'DI: số đo module 13–19, trạng thái 50–53; slave = 8 + công tắc ID trên bo.'),
-    # main.c vòng while(1): Matrix 1–4 → MUX 1–2 (MUX3/4 theo cờ USE_MUX3/4) → Power; HMI/bo switch không gửi.
+    # main.c vòng while(1): Matrix 1–4 → MUX 1–4 → Power; HMI/bo switch không gửi.
     forwards=((('Matrix0', 'Matrix1'), 'RLMatrix 1', 6, 1), (('Matrix2_0', 'Matrix2_1'), 'RLMatrix 2', 7, 1),
               (('Matrix3_0', 'Matrix3_1'), 'RLMatrix 3', 8, 1), (('Matrix4_0', 'Matrix4_1'), 'RLMatrix 4', 9, 1),
               (('MUX',), 'RLMUX 1', 10, 1), (('MUX2',), 'RLMUX 2', 11, 1),
-              (('MUX3',), 'RLMUX 3 (dự phòng, cờ USE_MUX3)', 12, 1), (('MUX4',), 'RLMUX 4 (dự phòng, cờ USE_MUX4)', 13, 1),
+              (('MUX3',), 'RLMUX 3 (dự phòng)', 12, 1), (('MUX4',), 'RLMUX 4 (dự phòng)', 13, 1),
               (('Power',), 'RLPW', 3, 1)),
 )
 

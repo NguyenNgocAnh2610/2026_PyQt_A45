@@ -8,11 +8,11 @@ bắt buộc), `CLAUDE.md` (hướng dẫn cho AI) và `PROGRESS.md` (hiện tr�
 | File | Nội dung | Đọc khi |
 |---|---|---|
 | [01_KIEN_TRUC_PHAN_MEM.md](01_KIEN_TRUC_PHAN_MEM.md) | Thư mục, các tầng, khởi động, ai sở hữu ai, máy trạng thái chạy bài, giao diện cập nhật, nơi lưu dữ liệu, **muốn sửa X thì vào đâu** | Bắt đầu đọc code |
-| [02_GIAO_THUC_MODBUS.md](02_GIAO_THUC_MODBUS.md) | Hợp đồng Modbus RTU PC ↔ CPU STM32: đường truyền, mã hàm, khung byte, hai mảng thanh ghi (CPUv1.1 gom nhóm), mã hóa dữ liệu, quy tắc giao dịch, ví dụ CRC; phụ lục giao thức A45 v1 cũ | Làm việc với khung truyền, thanh ghi |
+| [02_GIAO_THUC_MODBUS.md](02_GIAO_THUC_MODBUS.md) | Hợp đồng Modbus RTU PC ↔ CPU STM32: đường truyền, mã hàm, khung byte, hai mảng thanh ghi (CPUv1.1 gom nhóm), mã hóa dữ liệu, quy tắc giao dịch, ví dụ CRC | Làm việc với khung truyền, thanh ghi |
 | [03_LUONG_MODBUS_TRONG_CODE.md](03_LUONG_MODBUS_TRONG_CODE.md) | Hàm gửi (TX) và nhận (RX), bộ chạy bài và các loại thao tác, ví dụ một bước đo, COM ảo, log, debug, tùy biến khung, kiểm thử | Sửa/debug phần truyền nhận |
 | [04_FIRMWARE_VA_PHAN_CUNG.md](04_FIRMWARE_VA_PHAN_CUNG.md) | Firmware CPU (vòng lặp, chu kỳ, bus tới bo con, ngoại vi, chế độ HMI, stack slave), điều khiển một đầu ra, đề xuất sửa firmware, **bảng phân bổ bit A45 để đi dây**, firmware bo con | Đi dây, sửa firmware, chỉnh thời gian chờ |
 | [05_VAN_HANH_GIAO_DIEN.md](05_VAN_HANH_GIAO_DIEN.md) | Thanh kết nối, bảng hai mảng thanh ghi, nguồn giữ, điều kiện chạy trên mạch thật | Vận hành, kiểm từng rơ-le/kênh |
-| [06_CAU_HINH_PROFILE.md](06_CAU_HINH_PROFILE.md) | Tham chiếu schema các file JSON trong `configs/<giá_thử>/`, quy tắc đánh giá, hiện trạng profile A45 | Sửa cấu hình, bài đo |
+| [06_CAU_HINH_PROFILE.md](06_CAU_HINH_PROFILE.md) | Tham chiếu cấu hình giá thử `benches/<giá_thử>/` (`hardware.py`, `tests.yaml`, `mock.yaml`), quy tắc đánh giá, hiện trạng A45 | Sửa cấu hình, bài đo |
 | [07_CHUYEN_GIA_THU_MOI.md](07_CHUYEN_GIA_THU_MOI.md) | Quy trình từng bước chuyển phần mềm sang giá thử/khối mới | Làm giá thử mới |
 
 Tài liệu nguồn (**giữ nguyên nội dung**, chỗ sai được hiệu chỉnh ở tài liệu khác):
@@ -20,7 +20,6 @@ Tài liệu nguồn (**giữ nguyên nội dung**, chỗ sai được hiệu ch�
 | File | Nội dung |
 |---|---|
 | [nguon/BAI_KIEM_TRA_1101K.md](nguon/BAI_KIEM_TRA_1101K.md) | 24 bài kiểm tra khối 1101K-10 (yêu cầu đo gốc) |
-| [nguon/PHAN_TICH_GIAO_THUC_VA_LUONG_CODE.md](nguon/PHAN_TICH_GIAO_THUC_VA_LUONG_CODE.md) | Phân tích firmware CPUv1.0 của giá thử cũ, chỉ để tham khảo lịch sử (phần mềm đã bỏ CPUv1.0; bản đồ và ví dụ CRC trong đó không còn đúng, xem 02 mục 6) |
 
 Báo cáo theo ngày (ảnh chụp tại thời điểm viết, không cập nhật về sau; kết luận còn hiệu lực đã/sẽ chuyển vào 01–07 hoặc
 `PROGRESS.md`):
@@ -28,6 +27,7 @@ Báo cáo theo ngày (ảnh chụp tại thời điểm viết, không cập nh�
 | File | Nội dung |
 |---|---|
 | [bao_cao/2026-11-19_RA_SOAT_TRUOC_CHAY_THAT.md](bao_cao/2026-11-19_RA_SOAT_TRUOC_CHAY_THAT.md) | Rà soát trước khi chạy mạch thật: đủ phần cứng cho 24 bài chưa, hướng mở rộng 4 bo matrix, đề xuất sửa PC/firmware, câu hỏi chờ trả lời |
+| [bao_cao/2026-12-09_KE_HOACH_CHUYEN_DOI_CAU_HINH_C1.md](bao_cao/2026-12-09_KE_HOACH_CHUYEN_DOI_CAU_HINH_C1.md) | Kế hoạch đổi cấu hình 4 file JSON sang `hardware.py` + `tests.yaml` (đã thực hiện 2026-12-10) |
 
 ## Thứ tự đọc theo vai trò
 

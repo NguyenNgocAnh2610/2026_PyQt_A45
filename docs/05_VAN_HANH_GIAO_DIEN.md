@@ -54,7 +54,7 @@ Phần mềm cho phép chạy trên COM thật khi đã xác minh CPU (FC03 lúc
 1. **Firmware CPU phải là bản đồ thanh ghi gom nhóm 2026-11-25** (`Yeu cau gia thu.md` mục 11). Firmware cũ sẽ nhận lệnh
    vào sai thanh ghi.
 2. **Tự kiểm tra** chỉ còn **D01 – Truyền thông**: chạy được ngay sau khi xác nhận; chỉ ghi trạng thái an toàn.
-3. **Bài đo**: mọi ánh xạ bài dùng là `verified` trong `hardware.json` (A45: đánh dấu hết theo quyết định người dùng) và
+3. **Bài đo**: mọi ánh xạ bài dùng là `verified` trong `hardware.py` (A45: đánh dấu hết theo quyết định người dùng) và
    người vận hành xác nhận hộp thoại "Chạy trên MẠCH THẬT" trước mỗi lượt. Không còn điều kiện D02.
 4. Mỗi lần đọc số đo, phần mềm kiểm khối trạng thái CPU (DI 50–53): `BootId` khác lúc kết nối (CPU reset), `ModeEcho` ≠ 1
    → ERROR, dừng lượt. `BoardErr` chỉ hiển thị trong Hai mảng STM32, không chặn bài (chạy được khi chưa cắm bo con). Số đo module (dòng AC/DC, áp AC) chỉ nhận khi bộ đếm cập nhật

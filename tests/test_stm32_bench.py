@@ -1,7 +1,7 @@
 """Test runner over the two CPU banks: mapping, validation, simulator, runner.
 
 No serial port is opened; the register-level simulator stands in for the MCU.
-The map under test is configs/a45 for the grouped CPUv1.1 map (2026-11-25):
+The map under test is benches/a45 for the grouped CPUv1.1 map (2026-11-25):
 RLPW 9 relays (AC 36/22 V three-phase, +27/+15/−15 V), four RLMatrix boards
 (DO 21–28), RLMUX 1 (DO 11: MUX1 → ADC3, MUX2 → ADC4), RLMUX 2 (DO 12: phase
 selection for the AC voltage meter), meters read by the CPU (DI 13–19) and
@@ -165,8 +165,6 @@ class Stm32ProfileValidationTests(unittest.TestCase):
             return p.hardware['stm32_io']
         mutations = [
             lambda p: p.hardware.update(cpu_map='CPUv9'),
-            lambda p: p.hardware.update(cpu_map='CPUv1.0'),                           # Firmware retired 2026-12-06.
-            lambda p: io(p).update(extra_write_registers={'SW03': 45}),               # Removed with CPUv1.0.
             lambda p: io(p)['outputs']['dc_27v'].update(register='DataO1'),           # Encoder command.
             lambda p: io(p)['outputs']['dc_15v_pos'].update(bit=6),                   # Same bit as dc_27v.
             lambda p: io(p)['outputs']['ac_36v'].update(bits=[0, 1, 7]),              # Forced on by the HMI code.

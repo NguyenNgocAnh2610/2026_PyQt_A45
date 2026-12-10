@@ -1,6 +1,6 @@
 # Tiến trình phát triển A45
 
-Cập nhật: 2026-12-06. Nhật ký duy nhất của dự án; đọc cùng AGENTS.md trước khi làm.
+Cập nhật: 2026-12-10. Nhật ký duy nhất của dự án; đọc cùng AGENTS.md trước khi làm.
 Chi tiết kỹ thuật nằm trong `docs/` (bản đồ tài liệu: README.md) và `Yeu cau gia thu.md` (yêu cầu phần mềm, bản đồ thanh
 ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc tiếp theo và lịch sử.
 
@@ -16,9 +16,10 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
 
 ## Hiện trạng
 - **Đã có:**
-  - Login → MainWindow (Widgets + QML), 3 chế độ chạy, lưu phiên nguyên tử; profile JSON + validator tập trung.
+  - Login → MainWindow (Widgets + QML), 3 chế độ chạy, lưu phiên nguyên tử; cấu hình giá thử `benches/<gia_thu>/`
+    (`hardware.py` + `tests.yaml` + `mock.yaml`, từ 2026-12-10) + validator tập trung.
   - Kết nối: **Mô phỏng** (COM ảo) và **Modbus RTU** (mở cổng tự đọc FC03 → "Sẵn sàng · COM THẬT"). Không còn UART
-    (chỉ còn trong `SerialConnection` cho chẩn đoán A45 v1 của adapter `mock`). Chẩn đoán: Đọc thử, Hai mảng STM32.
+    và giao thức A45 v1 cũ (gỡ 2026-12-10). Chẩn đoán: Đọc thử, Hai mảng STM32.
   - Bản đồ thanh ghi **CPUv1.1 gom nhóm** khớp firmware đã sửa (DO 40 / DI 54, mảng 64); giải mã theo tên thanh ghi.
   - Bộ chạy bài 1101K (adapter `stm32`) trên COM ảo và COM thật: tự kiểm tra **chỉ D01**; bài đo khi ánh xạ `verified`
     (A45: toàn bộ, theo quyết định người dùng) + người vận hành xác nhận. Không còn D02/D03, không còn trang Test Modbus.
@@ -47,12 +48,12 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
 
 ## Cần kiểm khi lên phần cứng thật
 1. Firmware CPU mới đã nạp và giao tiếp được (2026-12-06). Còn đổi `SLAVE_ADDRESS` bo con: RLMatrix 6/7/8/9,
-   RLMUX 10/11 (12/13 nếu bật `USE_MUX3/4`), RLPW 3. Bo nào chưa lắp: tắt cờ `USE_*` trong `System_Register.h` (nếu không,
+   RLMUX 10/11/12/13, RLPW 3. Bo nào chưa lắp: tắt cờ `USE_*` trong `System_Register.h` (nếu không,
    vòng lặp chậm thêm 100 ms/bo; `BoardErr` báo bo vắng nhưng PC không xét).
 2. Mở COM (Modbus RTU) → "Sẵn sàng · COM THẬT" → Chi tiết → Hai mảng STM32: đọc DI, kiểm `LoopCnt` tăng, `ModeEcho`, `BoardErr = 0`
    (xem bằng mắt khi kiểm bo con) sau khi chạy D01.
 3. Đo chu kỳ vòng lặp (LoopCnt trong vài giây) rồi chỉnh `stm32_io.di_update_ms` (≥ 2 chu kỳ) và `break_ms` (> 1 chu kỳ +
-   thời gian nhả rơ-le); hiện cả hai = 300 ms.
+   thời gian nhả rơ-le) trong `benches/a45/hardware.py`; hiện cả hai = 1500 ms (`mux_settle_ms` 20 ms).
 4. Kiểm bằng đồng hồ: RLPW (bit 0–2 = AC 36 V A/B/C, 3–5 = AC 22 V A/B/C, 6 = +27 V, 10 = +15 V, 11 = −15 V), điểm giao
    matrix (giả định bit = (ra−1)×8 + (vào−1)), kênh RLMUX 1/2, DAC (hệ số −1,55 mV/mã), hệ số ADC3/ADC4.
 5. Firmware CPU: viết đọc 3 module đo (slave ID < 16, đề xuất 5, 14, 15) trong `Module_update()` (đã có khung, biến
@@ -68,8 +69,10 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
 
 ## Vấn đề còn mở
 - File chưa xóa, chờ người dùng xem xét: `tests/preview_protocol.py`, `Giao diện kiểm tra tự động neon xanh.png`, `cmd`,
-  `git_daily.ps1`, `git_daily.sh`, `captures/*.png`, `docs/bao_cao/2026-11-19_RA_SOAT_TRUOC_CHAY_THAT.md` (đã lỗi thời
-  một phần sau đợt 2026-11-25).
+  `git_daily.ps1`, `git_daily.sh`, `docs/bao_cao/2026-11-19_RA_SOAT_TRUOC_CHAY_THAT.md` (đã lỗi thời một phần sau đợt
+  2026-11-25; còn nhắc đường dẫn `configs/`, giữ nguyên vì là báo cáo theo ngày).
+- `tests/test_stm32_bench.py` `test_auto_runs_all_24_tests_and_switches_supplies_off_at_the_end` FAIL do quá giới hạn 60 s
+  của test khi `break_ms`/`di_update_ms` = 1500 ms (có từ 2026-12-06, không phải lỗi chức năng).
 - `src/ui/widgets/modbus_test.py` đã xóa nhưng chưa commit (hiện ` D` trong `git status`).
 - `tests/test_serial_connection.py` `test_watchdog_closes_stalled_transaction_and_gui_keeps_processing` phụ thuộc thời gian:
   có lúc FAIL khi chạy toàn bộ bộ test trên máy bận, chạy riêng đạt. Tương tự `tests/test_preview_widgets.py`
@@ -79,6 +82,14 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
 - Orchestrator: ngân sách mềm trong `.agent-orchestrator/config.json` nhỏ so với mức dùng thật; người dùng quyết định.
 
 ## Kiểm chứng gần nhất
+- 2026-12-10, gỡ đường A45 v1 cũ: `python -B -m unittest discover -s tests` **140 test, 139 đạt**, 1 FAIL là test 24 bài
+  quá 60 s đã biết. Preview `--state finished` chạy bình thường. Chưa chạy trên mạch thật.
+- 2026-12-10, đổi cấu hình JSON → `benches/a45/`: so khung với bản JSON (mô phỏng COM ảo, `BootId` cố định): D01 6 khung và
+  P01–P24 chạy tự động 229 khung, **TX + phản hồi ghi trùng từng byte (kể cả CRC)**, kết quả từng bài và số đo trùng; chạy
+  thêm với `loop_ms = 0` thì toàn bộ RX cũng trùng từng byte (với `loop_ms` 50 RX đọc DI lệch nhau theo nhịp vòng lặp mô
+  phỏng, giữa hai lần chạy JSON cũng lệch). `Profile` dịch ra trùng bản JSON trừ phần bỏ có chủ đích (xem lịch sử).
+  `python -B -m unittest discover -s tests`: **161 test, 160 đạt**, 1 FAIL là test 24 bài quá 60 s đã biết. Chưa chạy trên
+  mạch thật.
 - 2026-12-06, **mạch thật, chỉ cắm CPU** (COM9 FTDI, chỉ đọc FC03 DI 1–53, không ghi): 5/5 khung trả lời ~24 ms, CRC đúng;
   `ModeEcho` 1, `BootId` 48894 không đổi, `BoardErr` 127 (= 7 bo con vắng: RLPW, RLMatrix 1–4, RLMUX 1–2, đúng vì chưa
   cắm), `LoopCnt` tăng ~1 lần/0,7 s (7 bo × timeout 100 ms), `MeasValid` 7 + bộ đếm tăng, `I_AC`/`I_DC`/`U_AC` 0 (Power = 0),
@@ -95,6 +106,50 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
   Chưa build trong Keil, chưa nạp.
 
 ## Lịch sử ngắn
+- 2026-12-10: **gỡ đường A45 v1 cũ** (yêu cầu người dùng). Backup trước khi sửa:
+  `.backup/PM_GUI_2026-12-10_08-37-19_UTC+07_before-remove-a45v1-legacy.zip` (1041 file, CRC OK).
+  - Mã bỏ: `src/common/wire.py`; trong `protocol.py` khung/`FrameStream`/mailbox/`WireCodec`/`decode_snapshot`; trong
+    `simulator.py` `SimulatedController`; trong `communication.py` hàng đợi `Communication`, UART (`QSerialPort` thô,
+    `exchange_frame`, `received`, `wire_finished`); trong `device.py` `connect_device`/`connect_controller`/
+    `identify_controller`/`prepare`/`apply`/`poll`/`finish`/`decode`; trong `backend.py` `_received`, timer `_poll`,
+    `request_controller`, nhánh `adapter == "mock"`, kiểm sẵn sàng theo `status_signals`. Khoảng 1.050 dòng mã nguồn.
+  - Cấu hình: bỏ khóa `hardware.adapter`, `registers`, `wire_signals` (hardware_spec, validator); phiên lưu không còn
+    trường `adapter`. `SerialSettings` chỉ nhận `rtu`; ô Data bits cố định 8. Kịch bản mô phỏng bỏ `stale`, `protection`
+    (đường STM32 không biểu diễn được); kịch bản lưu ở `Device.scenario`. `Sample.source` mặc định rỗng.
+  - Test: xóa `tests/test_wire_protocol.py`, `tests/preview_protocol.py`. `alternative_profile()` nay nạp giá thử nhiệt
+    (`SECOND_*`, 3 bài có phụ thuộc + tự kiểm tra `health`, 2 kênh ADC) qua bộ chạy bài STM32: các test hồi quy
+    (phụ thuộc/SKIPPED, tạm dừng, dừng, timeout, mất kết nối, lưu phiên, QML) chạy cùng đường với A45. Bỏ các test chỉ
+    của đường cũ (hàng đợi `Communication`, epoch `_received`, sẵn sàng theo `status_signals`, UART, `decode_snapshot`).
+  - Tài liệu: bỏ phụ lục A của `docs/02`; cập nhật `docs/01`, `03`, `06`, README mục lục, AGENTS, CLAUDE,
+    `Yeu cau gia thu.md` (KN-01, mục 13).
+- 2026-12-10: **đổi cấu hình giá thử từ 4 file JSON sang thư mục `benches/<gia_thu>/`** theo kế hoạch
+  `docs/bao_cao/2026-12-09_KE_HOACH_CHUYEN_DOI_CAU_HINH_C1.md`. Backup trước khi sửa:
+  `.backup/PM_GUI_2026-12-10_07-04-26_UTC+07_before-replace-json-config.zip` (1071 file, CRC OK). Cài `pyyaml 6.0.4` vào `qt_env`.
+  - Mới: `src/common/hardware_spec.py` (dataclass `Bench`, `Relay`, `Matrix`, `Source`, `Dac`, `Adc`, `Module`, `Manual`,
+    `Status`, `Link`, `MuxLayout`; tự sinh danh mục tín hiệu, `safe_state`, `wire_signals`; mặc định `status = verified`
+    theo quyết định người dùng, giá thử mới chưa kiểm ghi `ASSUMED`). `benches/a45/hardware.py`, `tests.yaml`,
+    `mock.yaml` (chuyển máy từ JSON rồi rà tay; ghi chú `note` cũ thành chú thích).
+  - `src/common/profiles.py`: `load_profile(thư mục)` (nhận thư mục hoặc một file trong đó), nạp `hardware.py` bằng
+    importlib, YAML bằng SafeLoader từ chối khóa lặp, khóa lạ bị từ chối; dịch về `Profile` bốn dict như dạng JSON cũ nên
+    Backend/Device/Protocol/Communication/Storage/UI **không đổi**. `validate_profile` giữ nguyên (bỏ kiểm
+    `extra_write_registers` của CPUv1.0). `testing.py`: `DEFAULT_PROFILE = benches/a45`. `main.py --profile benches/<gia_thu>`.
+    `requirements.txt` thêm `PyYAML>=6.0`.
+  - Khác kế hoạch / bỏ có chủ đích: không còn `target_file`/`hardware_file`/`fixtures_file`, `source_paragraphs`, các khóa
+    `note`, khung `cases` A45 v1 trong mock A45; `wire_signals` đánh số lại 1..N theo thứ tự tín hiệu (chỉ dùng cho adapter
+    `mock`). Sửa chữ: dòng `unresolved` về thời gian ghi 1500 ms, `basis` của `safe_state` trỏ `hardware.py`.
+  - Test: `tests/test_bench.py` viết lại cấu hình thứ hai (giá thử nhiệt, ghi ra thư mục tạm) + test nạp/báo lỗi thư mục
+    giá thử + chạy tự kiểm tra và tự động giá thử thứ hai; bỏ phần CPUv1.0 còn sót trong `test_stm32_bench.py`,
+    `test_stm32_modbus.py`, `test_virtual_port.py`.
+  - Tài liệu: viết lại `docs/06`, `docs/07`; cập nhật `docs/01–05`, `docs/README.md`, README, AGENTS, CLAUDE,
+    `Yeu cau gia thu.md` (CF-01, CF-02, CF-06, AT-04 giá trị 1500 ms, GT-02, mục 10; giữ nguyên bảng lịch sử mục 14).
+  - Xóa: `configs/` (còn trong git và backup), `captures/*.png` (ảnh preview sinh lại được), `docs/nguon/
+    PHAN_TICH_GIAO_THUC_VA_LUONG_CODE.md` (phân tích CPUv1.0, người dùng chỉ dùng CPUv1.1). Chuyển kế hoạch từ gốc repo vào
+    `docs/bao_cao/`.
+- 2026-12-08: chuẩn bị cắm đủ bo con (1 RLPW, 4 RLMatrix, 4 RLMUX). Rà firmware CPU và bo con: ID CPU gửi tới khớp
+  profile PC (RLPW 3, RLMatrix 6–9, RLMUX 10–13); cả ba bo con 115200 8N1, chỉ cần đổi `SLAVE_ADDRESS` (mã hiện tại RLMUX
+  0x02, RLMatrix 0x06, RLPW 0x03). Firmware CPU: bật `USE_MUX3`, `USE_MUX4` = 1 (RLMUX lúc cấp điện đứng ở kênh 0, nếu CPU
+  không gửi thì RLMUX 3–4 giữ kênh 0 đóng mãi). Backup `.backup/System_Register.h_2026-12-08_09-03-17_UTC+07_before-use-mux34`.
+  ARMCC `main.c`, `stm32f4xx_it.c`: 0 lỗi. Người dùng tự build Keil và nạp.
 - 2026-12-06: **sửa lỗi quá hạn khi tăng thời gian chờ** (người dùng đặt `di_update_ms`/`break_ms` = 1500 ms vì chỉ cắm CPU,
   vòng lặp ~0,7 s; lượt thứ hai báo "Không có mẫu mới hợp lệ sau thời gian ổn định"). Nguyên nhân: hạn chờ của máy trạng
   thái cố định 2,5 s + 0,5 s/thao tác, không tính `di_update_ms`, `break_ms`, `settle_ms`, thời gian chờ module. Sửa:

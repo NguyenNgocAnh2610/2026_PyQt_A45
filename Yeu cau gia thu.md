@@ -75,14 +75,14 @@ sung bộ xử lý tương ứng; không cam kết mọi phần cứng chỉ c�
 |---|---|
 | Giá thử | Thiết bị kiểm tra gồm PC, bo CPU STM32, các bo rơ-le/MUX, nguồn, giắc nối khối |
 | Khối / đối tượng | Thiết bị được kiểm tra (A45: khối 1101K-10) |
-| Profile | Bộ 4 file JSON trong `configs/<gia_thu>/` mô tả giá thử, bài, ánh xạ phần cứng, dữ liệu mô phỏng |
+| Profile | Thư mục giá thử `benches/<gia_thu>/`: `hardware.py` (phần cứng, ánh xạ, tín hiệu), `tests.yaml` (bài, bước, trình tự), `mock.yaml` (dữ liệu mô phỏng); trước 2026-12-10 là 4 file JSON trong `configs/` |
 | Bài / bước | Một tham số kiểm tra (P01…) gồm một hoặc nhiều bước kích thích → đo |
 | Tự kiểm tra | Bài kiểm tra chính giá thử, tách khỏi kiểm tra khối. Chỉ còn **D01 – Truyền thông** |
 | CPU | Bo STM32 CPUv1.1, Modbus RTU slave của PC; master điều phối các bo con |
 | Bo con | 1 RLPW (rơ-le nguồn), 4 RLMatrix (ma trận rơ-le 8×4), 4 RLMUX (đa hợp đo 2×32) |
 | DO / DI | Mảng thanh ghi PC ghi (`mod_buf_to_write`) / PC đọc (`mod_buf_to_read`), độc lập nhau |
 | ACK | Biên nhận Modbus: CPU đã nhận lệnh. **Không** xác nhận đầu ra đã đổi |
-| `status` ánh xạ | `verified` / `assumed` / `unsupported` trong `hardware.json`. A45: **toàn bộ `verified`** theo quyết định người dùng; chỉ sửa trong JSON, không có trên giao diện |
+| `status` ánh xạ | `verified` / `assumed` / `unsupported` trong `hardware.py` (mặc định `verified`). A45: **toàn bộ `verified`** theo quyết định người dùng; chỉ sửa trong `hardware.py`, không có trên giao diện |
 | COM ảo | Cổng giả lập nối tới CPU mô phỏng, dùng chung đường code với COM thật |
 
 ## 3. Tổng quan hệ thống
@@ -153,12 +153,12 @@ Phần mềm chia tầng; giao diện không bao giờ trực tiếp đọc/ghi 
 
 | Mã | Yêu cầu | Trạng thái |
 |---|---|---|
-| CF-01 | Chọn profile khi khởi động: `main.py --profile configs/<gia_thu>/system.json`; mặc định A45 | Đã có |
-| CF-02 | Profile gồm `system.json` (tín hiệu, tự kiểm tra), file đối tượng (bài/bước/trình tự), `hardware.json` (adapter, bản đồ thanh ghi, ánh xạ), `mock.json` (dữ liệu mô phỏng) | Đã có |
+| CF-01 | Chọn profile khi khởi động: `main.py --profile benches/<gia_thu>`; mặc định A45 | Đã có |
+| CF-02 | Profile gồm `hardware.py` (CPU, bản đồ thanh ghi, ánh xạ, danh mục tín hiệu), `tests.yaml` (tự kiểm tra, bài/bước/trình tự), `mock.yaml` (dữ liệu mô phỏng) — đổi từ 4 file JSON ngày 2026-12-10 | Đã có |
 | CF-03 | Kiểm tra toàn bộ profile khi nạp: ID duy nhất, tham chiếu, đơn vị, phụ thuộc không vòng, giới hạn số; **chạy thử mọi chuỗi thao tác** của mọi bài (bit trùng, liên động, DAC, nguồn matrix). Lỗi → báo vị trí, ứng dụng không mở | Đã có |
 | CF-04 | JSON không chứa mã thực thi | Đã có |
 | CF-05 | Bản đồ thanh ghi theo firmware CPU **đã sửa** (gom nhóm, thêm RLMatrix 2–4, RLMUX 2–4, số đo module, khối trạng thái — mục 11). Phía PC **sửa thẳng** bản đồ CPUv1.1 trong `CPU_MAPS` thành bản mới (không giữ song song bản cũ) | Đã làm 2026-11-25 |
-| CF-06 | Mỗi ánh xạ phần cứng có `status` (`verified` / `assumed` / `unsupported`). Profile A45: **đổi toàn bộ thành `verified`** (output, input, bo matrix, DAC) để chạy trên phần cứng thật. Trạng thái chỉ sửa trong `hardware.json`, giao diện không hiển thị hay thay đổi | Đã làm 2026-11-25 |
+| CF-06 | Mỗi ánh xạ phần cứng có `status` (`verified` / `assumed` / `unsupported`). Profile A45: **đổi toàn bộ thành `verified`** (output, input, bo matrix, DAC) để chạy trên phần cứng thật. Trạng thái chỉ sửa trong `hardware.py`, giao diện không hiển thị hay thay đổi | Đã làm 2026-11-25 |
 | CF-07 | Chỗ tài liệu thiếu/mâu thuẫn ghi `issues` → bài BLOCKED; giá trị tạm phải có `basis` (ai chỉ định, ngày) | Đã có |
 | CF-08 | Đổi profile khi đang chạy; nhiều giá thử đồng thời | Chưa có (ngoài phạm vi hiện tại) |
 
@@ -166,7 +166,7 @@ Phần mềm chia tầng; giao diện không bao giờ trực tiếp đọc/ghi 
 
 | Mã | Yêu cầu | Trạng thái |
 |---|---|---|
-| KN-01 | Thanh kết nối chỉ có hai chế độ: **Mô phỏng** và **Modbus RTU**. Chọn cổng COM, baudrate; Chi tiết: data bits, parity, stop bits, timeout (100–10000 ms) | Đã làm 2026-11-25 (UART chỉ còn cho chẩn đoán A45 v1 cũ của adapter mock) |
+| KN-01 | Thanh kết nối chỉ có hai chế độ: **Mô phỏng** và **Modbus RTU**. Chọn cổng COM, baudrate; Chi tiết: data bits, parity, stop bits, timeout (100–10000 ms) | Đã làm 2026-11-25 (UART gỡ hẳn 2026-12-10) |
 | KN-02 | Quét danh sách COM không mở hay thăm dò cổng | Đã có |
 | KN-03 | Mở Modbus RTU → tự đọc **một FC03** tới CPU, **không ghi gì**. Trả lời hợp lệ → "Sẵn sàng · COM THẬT"; không trả lời → "Không có phản hồi STM32 (slave N)" kèm gợi ý (công tắc ID, dây A/B, baud) | Đã có |
 | KN-04 | Phân biệt rõ: đã mở cổng / slave trả lời / dữ liệu hợp lệ / sẵn sàng chạy bài | Đã có |
@@ -290,7 +290,7 @@ Tự kiểm tra **chỉ gồm D01**.
 | AT-01 | Không tự động ghi khi mở cổng, kết nối lại, đổi nguồn, khởi động lại; không tự ghi cả mảng zero | Đã có |
 | AT-02 | Không retry lệnh (`retries = 0`); lỗi → trạng thái đầu ra "chưa biết", người vận hành tự quyết | Đã có |
 | AT-03 | Tách hai mức an toàn: **an toàn tín hiệu** (matrix nhả, mọi MUX kênh hở, DAC 0; dùng giữa các bài) và **an toàn toàn bộ** (thêm `Power = 0`; dùng khi kết thúc/dừng/lỗi nguồn, CB-16) | Đã làm 2026-11-25 |
-| AT-04 | **Ngắt trước đóng sau**: bước vừa nhả vừa đóng rơ-le → ghi phần nhả, chờ `break_ms`, rồi đóng. Vì đã bỏ D02, `break_ms` và `di_update_ms` phải được **đặt tay trong `hardware.json`** lớn hơn chu kỳ vòng lặp CPU (sau khi sửa firmware) cộng thời gian nhả rơ-le | Đã có cơ chế ❗ giá trị hiện tại 150 ms cần chỉnh theo chu kỳ CPU thật ❓ |
+| AT-04 | **Ngắt trước đóng sau**: bước vừa nhả vừa đóng rơ-le → ghi phần nhả, chờ `break_ms`, rồi đóng. Vì đã bỏ D02, `break_ms` và `di_update_ms` phải được **đặt tay trong `hardware.py`** lớn hơn chu kỳ vòng lặp CPU (sau khi sửa firmware) cộng thời gian nhả rơ-le | Đã có cơ chế ❗ giá trị hiện tại `break_ms` = `di_update_ms` = 1500 ms, cần chỉnh theo chu kỳ CPU thật ❓ |
 | AT-05 | Liên động: không rơ-le AC 36 V nào (3 pha) được đóng cùng lúc với rơ-le AC 22 V nào (3 pha) | Đã làm 2026-11-25 |
 | AT-06 | Cấm dùng các bit firmware tự bật khi `Mode ≠ 1`/reset (`Power` bit 7–9) | Đã có |
 | AT-07 | Chặn kênh MUX ≥ 32 ở mọi đường ghi, cho cả 4 RLMUX (firmware bo MUX không kiểm và sẽ không sửa) | Đã làm 2026-11-25 |
@@ -305,7 +305,7 @@ Tự kiểm tra **chỉ gồm D01**.
 | Mã | Yêu cầu |
 |---|---|
 | GT-01 | Modbus RTU qua RS485 hai dây (bộ chuyển USB–RS485), **115200 8N1**, không flow control; PC là master duy nhất của CPU |
-| GT-02 | CPU slave = 8 + công tắc ID (A45: **11**); cấu hình trong `hardware.json → stm32_io.slave`, không sửa trên giao diện |
+| GT-02 | CPU slave = 8 + công tắc ID (A45: **11**); cấu hình trong `hardware.py` (`slave=`), không sửa trên giao diện |
 | GT-03 | Mã hàm: **FC03** đọc toàn bộ DI từ địa chỉ 1 (CPUv1.1: 42 word); **FC06** ghi 1 word; **FC16** ghi vùng liên tục |
 | GT-04 | Địa chỉ zero-based = chỉ số mảng; byte order big-endian; CRC16 Modbus do Qt tính |
 | GT-05 | Một giao dịch tại một thời điểm; timeout mặc định 1000 ms; timeout/phản hồi sai → đóng cổng |
@@ -492,7 +492,7 @@ Cột "Bo matrix" là các bo bài cần dùng.
 | P23 | Ngắt K2 khi không có CX3 | mục V; 13XP1 = 5 V | 50XP1 = +8 ± 0,2 V (dấu tạm; nghi vấn "không có CX3" nhưng vẫn cấp 5 V) | 6, 8 |
 | P24 | Đóng K2 khi có CX3 | mục V; 13XP1 = 5 V | 49XP1 = −8 ± 0,2 V (dấu tạm) | 6, 8 |
 
-Mỗi bước chờ ổn định 250 ms (tạm). Bài chi tiết (bước, `wait_ms`, `basis`): `configs/a45/1101k.json`. Các bài dùng bo
+Mỗi bước chờ ổn định 250 ms (tạm). Bài chi tiết (bước, `wait_ms`, `basis`): `benches/a45/tests.yaml`. Các bài dùng bo
 matrix 7–9 chỉ chạy được trên mạch thật sau khi firmware CPU đã sửa (mục 11).
 
 ## 11. Yêu cầu đối với firmware
@@ -659,7 +659,7 @@ lượt, trạng thái đầu ra "chưa biết" (KN-10). `BoardErr` PC không x�
 - Chỉ một mức DAC tại một thời điểm; tiêu chí chỉ có `nominal ± tolerance` (và trị tuyệt đối); bo matrix chỉ bố cục
   `out*8+in`.
 - Lịch sử, xuất biên bản, Tổng quan, đăng nhập thật chưa có.
-- Adapter `mock` (giao thức A45 v1 cũ) chỉ còn để kiểm hồi quy.
+- Giao thức A45 v1 cũ (adapter `mock`, UART) đã gỡ khỏi phần mềm ngày 2026-12-10.
 
 **Câu hỏi chờ người dùng quyết định** ❓
 - Module đo (chung USART1): slave ID (đề xuất 5, 14, 15; bắt buộc < 16), giao thức/thanh ghi của module, thời gian cập nhật của module đo

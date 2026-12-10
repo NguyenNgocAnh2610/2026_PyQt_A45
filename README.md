@@ -1,7 +1,8 @@
 # Hybrid Testbench — A45
 
 Phần mềm giao diện và điều hành giá thử bằng Python + PySide6 (Qt Widgets + QML),
-dùng chung cho nhiều giá thử thông qua **profile JSON**. Cấu hình đầu tiên là
+dùng chung cho nhiều giá thử; mỗi giá thử là một thư mục `benches/<gia_thu>/` gồm **`hardware.py`**
+(phần cứng) + **`tests.yaml`** (bài đo, dung sai, thời gian chờ) + `mock.yaml` (mô phỏng). Cấu hình đầu tiên là
 **A45 / khối 1101K-10** (24 tham số). PC là Modbus RTU Master điều khiển một
 STM32 **CPUv1.1** (Slave 11, firmware bản đồ thanh ghi gom nhóm 2026-11-25 trong
 `D:\01_Projects\2026_DT_Chinh\PM_STM32`); CPU điều khiển tiếp 1 RLPW, 4 RLMatrix, 4 RLMUX và
@@ -27,7 +28,7 @@ Luôn dùng Conda env `qt_env`:
 conda activate qt_env
 python -m pip install -r requirements.txt
 python main.py                                        # profile mặc định A45
-python main.py --profile configs/a45/system.json      # chọn profile
+python main.py --profile benches/a45                  # chọn giá thử
 ```
 
 Nếu shell không activate được, dùng `conda run -n qt_env python ...`.
@@ -54,7 +55,7 @@ Nếu shell không activate được, dùng `conda run -n qt_env python ...`.
 ### Chạy trên mạch thật
 - **Tự kiểm tra giá thử** chỉ còn **D01 – Truyền thông** (ghi Mode/trạng thái an toàn có ACK
   rồi đọc FC03). Chạy được ngay khi "Sẵn sàng · COM THẬT", sau hộp thoại xác nhận.
-- **Bài đo** chạy khi mọi ánh xạ bài dùng là `verified` trong `hardware.json` (A45: đã đánh dấu
+- **Bài đo** chạy khi mọi ánh xạ bài dùng là `verified` trong `hardware.py` (A45: đã đánh dấu
   hết) và người vận hành xác nhận hộp thoại "Chạy trên MẠCH THẬT". Thời gian chờ trên mạch thật
   không bị chia hệ số mô phỏng. Chi tiết: [05 Vận hành mục 3](docs/05_VAN_HANH_GIAO_DIEN.md).
 - Khi đọc số đo, phần mềm kiểm khối trạng thái của CPU: `BootId` đổi (CPU reset), `ModeEcho` ≠ 1,
@@ -87,8 +88,8 @@ Nếu shell không activate được, dùng `conda run -n qt_env python ...`.
 Kết quả: PASS, FAIL, ERROR (lỗi giao tiếp/mẫu), BLOCKED (thiếu đặc tả hoặc phần
 cứng chưa đáp ứng), SKIPPED (bài phụ thuộc chưa PASS), ABORTED, Tạm dừng (lần
 chạy bị tạm dừng, đã chạy lại). Profile A45 hiện
-cho **24/24 PASS mô phỏng** (dữ liệu demo của `mock.json`, không phải kết quả thật)
-(chi tiết: [06_CAU_HINH_PROFILE.md](docs/06_CAU_HINH_PROFILE.md#hiện-trạng-profile-a45--khối-1101k-10)).
+cho **24/24 PASS mô phỏng** (dữ liệu demo của `mock.yaml`, không phải kết quả thật)
+(chi tiết: [06_CAU_HINH_PROFILE.md](docs/06_CAU_HINH_PROFILE.md#hiện-trạng-giá-thử-a45--khối-1101k-10)).
 
 **Nhập tay**: số đo bằng thiết bị ngoài (ví dụ tần số 3 pha ở P01, đo bằng oxilo)
 hiện hộp thoại khi tới bước đó; đầu ra vẫn giữ nguyên trong lúc đo. Để trống hoặc
@@ -140,8 +141,10 @@ ghi cài đặt người dùng.
 - `src/backend.py`: trạng thái duy nhất và bộ chạy bài; `src/device.py`, `src/protocol.py`,
   `src/communication.py`, `src/simulator.py`: thiết bị, codec, I/O serial, giả lập
   (xem [02 Giao thức](docs/02_GIAO_THUC_MODBUS.md)).
-- `src/common/`: cấu hình, profile/validator, bản đồ STM32, model, style. `src/storage.py`: lưu phiên.
-- `configs/<gia_thu>/`: profile JSON. `tests/`: test tự động và preview.
+- `src/common/`: cấu hình, nạp/kiểm tra giá thử (`profiles.py`, `hardware_spec.py`), bản đồ STM32, model, style.
+  `src/storage.py`: lưu phiên.
+- `benches/<gia_thu>/`: cấu hình giá thử (`hardware.py`, `tests.yaml`, `mock.yaml`;
+  [06 Cấu hình](docs/06_CAU_HINH_PROFILE.md)). `tests/`: test tự động và preview.
 
 ### Login
 - Nền là ảnh `assets/images/login.png` (gốc 1672 × 941); điều khiển Qt đặt theo tọa độ ảnh trong `login_page.py`.

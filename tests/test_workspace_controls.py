@@ -26,10 +26,7 @@ class FakeConnectionBackend(QObject):
         self.serial_state = 'disconnected'
         self.serial_detail = ''
         self.serial_result = None
-        self.controller_info = None
-        self.controller_result = None
         self.serial_read_pending = False
-        self.uart_last_hex = ''
 
     def available_serial_ports(self):
         return self.ports

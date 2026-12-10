@@ -35,9 +35,7 @@ def wait(predicate, timeout=4000):
 
 class RtuFrameTests(unittest.TestCase):
     def test_crc_matches_the_modbus_reference_vector(self):
-        # Standard Modbus example "01 03 00 00 00 01 84 0A". The CRC bytes shown
-        # in docs/nguon/PHAN_TICH_GIAO_THUC_VA_LUONG_CODE.md (D5 6E, 84 5C) are not
-        # valid CRC16 values; the real frames are below.
+        # Standard Modbus example "01 03 00 00 00 01 84 0A".
         self.assertEqual(rtu_adu(1, rtu_request_pdu(3, 0, count=1)).hex(' '), '01 03 00 00 00 01 84 0a')
         self.assertEqual(rtu_adu(4, rtu_request_pdu(3, 0, count=5))[-2:], bytes.fromhex('859C'))
         # Example frames of docs/02_GIAO_THUC_MODBUS.md (CPU slave 11).

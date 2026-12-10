@@ -47,7 +47,8 @@ class ApplicationFlow(QObject):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Giá thử cấu hình được — phiên bản mô phỏng")
-    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
+    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE,
+                        help="Thư mục giá thử (hardware.py + tests.yaml), mặc định benches/a45")
     args = parser.parse_args(argv)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)

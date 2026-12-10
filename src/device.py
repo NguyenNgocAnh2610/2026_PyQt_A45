@@ -1,12 +1,10 @@
 """Semantic bench operations; no UI state or verdicts."""
 from collections import deque
 import math
-import secrets
 import time
 from PySide6.QtCore import QObject, Signal, QTimer
 
-from src.communication import Communication, SerialConnection
-from src.protocol import decode_snapshot, WireCodec, encode_frame
+from src.communication import SerialConnection
 from src.protocol import stm32_write_words, make_read_unit, register_words, Stm32IoMap
 from src.common.serial import SerialSettings
 from src.common.stm32 import DEFAULT_SLAVE, cpu_map_for
@@ -22,7 +20,6 @@ from src.virtual_port import VirtualLine, VIRTUAL_PORT, create_virtual_connectio
 
 
 class Device(QObject):
-    controller_completed = Signal(str, object, str)
     stm32_completed = Signal(str, object, str)
     # Test-runner sequences over the two STM32 banks: operation, token, result, error.
     bench_completed = Signal(str, str, object, str)
@@ -31,17 +28,16 @@ class Device(QObject):
     def __init__(self, profile, parent=None):
         super().__init__(parent)
         self.profile = profile
-        self.communication = Communication(profile, self)
         self.serial_connection = SerialConnection(self)
         hardware = profile.hardware
         self.cpu_map = cpu_map_for(hardware)
-        self.io_map = (Stm32IoMap(hardware['stm32_io'], self.cpu_map)
-                       if hardware.get('adapter') == 'stm32' else None)
+        self.io_map = Stm32IoMap(hardware['stm32_io'], self.cpu_map)
+        # Simulation fault scenario (testing.SCENARIOS), injected on the virtual line.
+        self.scenario = 'normal'
         self.write_limit = self.cpu_map.write_count  # Highest DO index + 1 a diagnostic write may use.
         timing = profile.fixtures.get('stm32_timing', {})
         # The virtual CPU answers at the profile's slave ID, like the real one.
-        sim_slave = self.io_map.slave if self.io_map else (hardware.get('serial', {}).get('slave') or DEFAULT_SLAVE)
-        self.stm32_simulator = Stm32Simulator(slave=sim_slave, io_map=self.io_map,
+        self.stm32_simulator = Stm32Simulator(slave=self.io_map.slave, io_map=self.io_map,
                                               cases=profile.fixtures.get('stm32_cases', ()),
                                               loop_ms=timing.get('loop_ms', 0), cpu_map=self.cpu_map)
         # Simulation = a virtual COM port: real RTU frames to the simulated
@@ -71,27 +67,7 @@ class Device(QObject):
             link.write_finished.connect(
                 lambda result, error, sim=simulation: self._stm32_received('write', result, error, sim))
         self.virtual_connection.status_changed.connect(self._virtual_link_changed)
-        self.physical_codec = WireCodec(profile)
-        self._controller_request = None
-        self._controller_sequence = 0
-        self._controller_session = 0
-        self._controller_node = None
-        self.serial_connection.wire_finished.connect(self._controller_received)
-        self.serial_connection.status_changed.connect(self._controller_link_changed)
-        self.signals = {s["id"] for s in profile.signals}
-
-    def connect_device(self, epoch):
-        self.communication.use_simulation()
-        return self.communication.submit("connect", epoch=epoch)
-
-    def connect_controller(self, node, epoch):
-        """Firmware integration hook; same prepare/apply/poll/finish API afterwards.
-
-        The UI recipe runner remains simulation-only until electrical operation
-        and safety interlocks have been verified on the actual bench.
-        """
-        self.communication.use_serial(self.serial_connection, node)
-        return self.communication.submit('connect', epoch=epoch)
+        self.serial_connection.status_changed.connect(self._serial_link_changed)
 
     def open_serial(self, settings):
         self.serial_connection.open(settings)
@@ -151,7 +127,7 @@ class Device(QObject):
         link = self.virtual_connection if simulation else self.serial_connection
         if simulation:
             self.open_virtual()
-            self.virtual_line.scenario = self.communication.transport.scenario
+            self.virtual_line.scenario = self.scenario
             self.virtual_line.stage = self._bench['operation'] if owner == 'bench' and self._bench else None
         self._stm32_request = dict(operation=operation, slave=slave, simulation=simulation,
                                    address=address, values=values, owner=owner)
@@ -174,7 +150,7 @@ class Device(QObject):
         else:
             self.stm32_completed.emit(operation, result, error)
 
-    # ---- Test-runner sequences (hardware.adapter == 'stm32') ----------------
+    # ---- Test-runner sequences ------------------------------------------------
     # Each sequence runs its transactions strictly one at a time, never
     # retries, and stops at the first error. Completion means the MCU ACKed the
     # writes / answered the reads; it does NOT confirm the physical outputs.
@@ -182,15 +158,9 @@ class Device(QObject):
     def set_simulation_time_scale(self, scale):
         self.stm32_simulator.time_scale = scale
 
-    def _require_io(self):
-        if self.io_map is None:
-            raise ValueError('Cấu hình phần cứng không dùng adapter stm32.')
-        return self.io_map
-
     def bench_connect(self, token, simulation=True):
         """FC03 only: proves the slave answers; writes nothing. Remembers the
         CPU's BootId (grouped map) to detect a reset later."""
-        self._require_io()
         self.boot_id = None
         return self._bench_begin('connect', token, [('read', [])], simulation)
 
@@ -201,7 +171,7 @@ class Device(QObject):
         ``hold_registers`` stay as the MCU ACKed them). Otherwise, or when the
         DO state is unknown, everything is rewritten from the full safe state
         (Mode=1 written first)."""
-        io = self._require_io()
+        io = self.io_map
         known = io.image_known(self.bench_image)
         if keep_hold and known:
             base = io.signal_safe_image(self.bench_image)
@@ -214,7 +184,7 @@ class Device(QObject):
                                                     ('image', target, False)], simulation)
 
     def bench_apply(self, token, actions, simulation=True):
-        io = self._require_io()
+        io = self.io_map
         if not set(io.safe_image()) <= set(self.bench_image):
             raise ValueError('Trạng thái DO trên STM32 chưa xác định; cần chuẩn bị lại.')
         target = io.apply(self.bench_image, actions)
@@ -225,7 +195,7 @@ class Device(QObject):
         CPU) are polled until their update counter shows a reading taken after
         the selection and ``settle_ms``. ``manual`` inputs are entered by the
         operator, never read here."""
-        io = self._require_io()
+        io = self.io_map
         ops = []
         readable = [s for s in signals if io.input_kind(s) != 'manual']
         for mux, group in io.groups(readable):
@@ -247,7 +217,7 @@ class Device(QObject):
         supplies in ``hold_registers`` (signal safe state). Replaces an
         unfinished sequence (operator stop); a transaction already on the wire
         completes first."""
-        io = self._require_io()
+        io = self.io_map
         base = io.safe_image() if full else io.signal_safe_image(self.bench_image)
         ops = [('image', io.apply(base, actions), False)] if actions else []
         ops.append(('image', base, False))
@@ -269,7 +239,7 @@ class Device(QObject):
         self._bench_timer.stop()
         self._bench = dict(operation=operation, token=token, ops=deque(ops), simulation=simulation,
                            values={}, writes=[], reads=0, timestamp=None)
-        self.stm32_simulator.scenario = self.communication.transport.scenario
+        self.stm32_simulator.scenario = self.scenario
         if self._stm32_request is None:
             self._bench_timer.start(0)  # Never complete inside the caller.
         return self._plan_seconds(ops)
@@ -451,73 +421,6 @@ class Device(QObject):
             seq['values'][sid] = io.decode(words, sid)
         return True
 
-    def _controller_link_changed(self, state, detail):
-        if state != 'open':
-            if self._stm32_request is not None and not self._stm32_request['simulation']:
-                self.cancel_stm32(detail or 'Mất kết nối COM; kết quả lệnh đang chờ chưa biết, không tự gửi lại.')
-            self._controller_request = None
-            self.physical_codec.boot_id = None
-
-    def identify_controller(self, node):
-        if type(node) is not int or not 1 <= node <= 247:
-            raise ValueError('Chọn ID trung tâm 1–247 trong Chi tiết.')
-        if self._controller_request is not None:
-            raise ValueError('Đang chờ phản hồi trung tâm.')
-        self._controller_session = secrets.randbits(32) or 1
-        self._controller_sequence = 0
-        self._controller_node = node
-        self.physical_codec.boot_id = None
-        self._send_controller('connect')
-
-    def snapshot_controller(self):
-        if self.physical_codec.boot_id is None:
-            raise ValueError('Hãy xác minh A45 trước khi đọc trạng thái.')
-        self._send_controller('snapshot')
-
-    def _send_controller(self, operation):
-        if self._controller_request is not None:
-            raise ValueError('Đang chờ phản hồi trung tâm.')
-        self._controller_sequence += 1
-        frame = self.physical_codec.request(operation, {}, self._controller_session,
-                                            self._controller_sequence, self._controller_node)
-        self._controller_request = (operation, frame)
-        self._controller_sent_at = time.monotonic()
-        try:
-            self.serial_connection.exchange_frame(encode_frame(frame))
-        except ValueError:
-            self._controller_request = None
-            raise
-
-    def _controller_received(self, raw, error):
-        pending, self._controller_request = self._controller_request, None
-        if pending is None:
-            return
-        operation, frame = pending
-        result = None
-        if not error:
-            try:
-                result = self.physical_codec.decode_response(raw, frame, sent_at=self._controller_sent_at)
-            except ValueError as exc:
-                error = str(exc)
-                self.close_serial()
-        self.controller_completed.emit(operation, result, error)
-
-    def prepare(self, token, epoch):
-        return self.communication.submit("prepare", {"token": token}, epoch=epoch)
-
-    def apply(self, test, step, token, epoch):
-        if step["capability"] not in self.profile.hardware["capabilities"]:
-            raise ValueError("Thiết bị không hỗ trợ thao tác")
-        return self.communication.submit("apply", {
-            "token": token, "case": f"{test['id']}/{step['id']}", "actions": step["actions"],
-        }, epoch=epoch)
-
-    def poll(self, epoch):
-        return self.communication.submit("snapshot", priority=2, epoch=epoch)
-
-    def finish(self, token, epoch):
-        self.communication.discard_pending()
-        return self.communication.submit("finish", {"token": token}, priority=0, epoch=epoch)
-
-    def decode(self, payload):
-        return decode_snapshot(payload, self.signals)
+    def _serial_link_changed(self, state, detail):
+        if state != 'open' and self._stm32_request is not None and not self._stm32_request['simulation']:
+            self.cancel_stm32(detail or 'Mất kết nối COM; kết quả lệnh đang chờ chưa biết, không tự gửi lại.')

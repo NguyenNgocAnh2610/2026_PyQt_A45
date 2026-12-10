@@ -98,12 +98,12 @@ class RegisterCodecTests(unittest.TestCase):
             decode_stm32(sim.mod_buf_to_read[:30])  # A bank of another size is rejected.
 
     def test_only_cpu_v11_is_supported(self):
-        # CPUv1.0 firmware retired 2026-12-06: its map is gone, naming it is an error.
+        # One firmware map only; any other name is an error.
         self.assertEqual(list(CPU_MAPS), ['CPUv1.1'])
         self.assertIs(cpu_map_for({}), CPU_V11)
         self.assertEqual(DEFAULT_SLAVE, 11)
         with self.assertRaises(ValueError):
-            cpu_map_for({'cpu_map': 'CPUv1.0'})
+            cpu_map_for({'cpu_map': 'CPUv9'})
 
     def test_simulator_does_not_echo_outputs_and_consumes_encoder_once(self):
         sim = Stm32Simulator()

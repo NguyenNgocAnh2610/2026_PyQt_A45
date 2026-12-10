@@ -1,0 +1,340 @@
+# Bài kiểm tra khối 1101K-10 trên giá thử A45: tự kiểm tra (D01), 24 bài đo (P01–P24),
+# trình tự chuẩn bị/kết thúc. Đơn vị lấy từ tín hiệu trong hardware.py. Cú pháp: docs/06_CAU_HINH_PROFILE.md.
+#   set:   {tín_hiệu: giá trị}      null = hở mạch (nhả rơ-le)
+#   check: [tín_hiệu, danh định, dung sai(, căn cứ)]  hoặc {signal, nominal, tolerance, absolute, basis}
+#   Bước đánh số S01, S02… theo thứ tự; khóa bỏ trống lấy theo defaults.
+schema_version: 1
+
+target:
+  id: 1101k-10
+  name: Khối 1101K-10
+  version: draft-1
+  source_file: Bài kiểm tra KHỐI 1101K (tiêu chuẩn ).docx
+  limitations:
+    - Ánh xạ phần cứng theo bảng phân bổ 2026-11-25 (Yeu cau gia thu.md mục 9), đánh dấu verified theo yêu cầu người dùng để chạy trên mạch thật; người dùng tự đo kiểm khi đi dây.
+    - Nguồn AC 22 V (3 pha) và DC +27/+15/−15 V bật ở P01, P02 rồi giữ suốt P03–P24; ±12 V, ±5 V luôn cấp cho CPU/bo con, không qua rơ-le.
+    - Tần số 3 pha nhập tay từ oxilo; bỏ trống thì ghi giá trị danh định kèm nhãn "mặc định, chưa đo".
+
+defaults:
+  test: {preparation: none, cleanup: safe_state, independence: mock_only, power: require}  # chỉ áp cho tests
+  step:
+    capability: stimulate_measure
+    wait_ms: 250
+    timing_basis: 250 ms mỗi bước (BT-12, người dùng chọn 2026-11-18); chưa xác minh phần cứng
+
+sequences:
+  none:
+    basis: Không thao tác thêm.
+  safe_state:
+    basis: Trạng thái an toàn của hardware.py (giữ nguồn nếu bài dùng nguồn giữ).
+  power_off:
+    basis: "Người dùng 2026-11-25: P01 khởi động từ nguồn tắt (cấp 36 V rồi 22 V); ngắt mọi nguồn đang giữ trước."
+    set: {ac_22v: 0, dc_27v: 0, dc_15v_pos: 0, dc_15v_neg: 0}
+  section_v:
+    basis: "Tài liệu mục V: lệnh 27V-KOM vào 4XP1, mức 0 vào 40/41/42XP1; nguồn AC 22 V và DC đang giữ từ P01, P02."
+    set: {set_4: 27, set_40: 0, set_41: 0, set_42: 0}
+
+diagnostics:
+  - id: D01
+    name: Truyền thông CPU (FC03 + ghi có ACK)
+    group: Tự kiểm tra giá thử · cơ bản
+    source: Tự kiểm tra cơ bản theo yêu cầu người dùng (BT-13, 2026-11-18); chỉ kiểm giá thử, chưa cần khối.
+    preparation: none
+    cleanup: safe_state
+    independence: mock_only
+    steps:
+      - title: Ghi Mode/trạng thái an toàn (ACK) rồi đọc FC03
+        capability: diagnose
+        timing_basis: Không phụ thuộc thời gian; chỉ cần phản hồi hợp lệ.
+        check: [[diag_link, 1, 0]]
+
+tests:
+
+  # ── I · Nguồn và truyền cảm quá tải ──
+  - id: P01
+    name: Nguồn AC ba pha và dòng tiêu thụ
+    group: I · Nguồn và truyền cảm quá tải
+    source: Tham số 1
+    power: establish
+    stop_on_fail: true
+    preparation: power_off
+    steps:
+      - title: Đóng 3 rơ-le ~36 V / 1000 Hz (pha A/B/C); đo dòng khởi động sau 1 s
+        set: {ac_36v: 1}
+        wait_ms: 1000
+        timing_basis: "NG-07: đo một lần 1 s sau khi cấp nguồn (người dùng chọn, có thể chỉnh)"
+        check: [[ac_current, 3, 0.2]]
+      - title: Giữ ~36 V cho đủ 2 phút
+        capability: stimulate
+        wait_ms: 119000
+        timing_basis: "Tiêu chuẩn: chuyển sang 22 V sau 2 phút (1 s ở S01 + 119 s)"
+      - title: Nhả 3 rơ-le 36 V, đóng 3 rơ-le ~22 V (giữ cho các bài sau); đo áp từng pha, tần số và dòng
+        set: {ac_36v: 0, ac_22v: 1}
+        timing_basis: 250 ms mỗi bước (BT-12, người dùng chọn 2026-11-18); chưa xác minh phần cứng; ngắt trước đóng sau do bộ chạy bài thực hiện
+        check:
+          - [ac_A, 22, 2, "NG-03: ±2 V người dùng chỉ định tạm 2026-11-18"]
+          - [ac_B, 22, 2, "NG-03: ±2 V người dùng chỉ định tạm 2026-11-18"]
+          - [ac_C, 22, 2, "NG-03: ±2 V người dùng chỉ định tạm 2026-11-18"]
+          - [hz_A, 1000, 50]
+          - [hz_B, 1000, 50]
+          - [hz_C, 1000, 50]
+          - [ac_current, 1.7, 0.2]
+  - id: P02
+    name: Nguồn DC và dòng tiêu thụ
+    group: I · Nguồn và truyền cảm quá tải
+    source: Tham số 2
+    power: establish
+    stop_on_fail: true
+    steps:
+      - title: Cấp +27 V, ±15 V (giữ cho các bài sau; ±12 V, ±5 V luôn cấp); đo dòng nguồn +27 V
+        set: {dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1}
+        check: [[dc_current, 1.37, 0.2]]
+  - id: P03
+    name: Điện áp quy không truyền cảm quá tải
+    group: I · Nguồn và truyền cảm quá tải
+    source: Tham số 3
+    steps:
+      - title: Đo ba kênh
+        check:
+          - [xp1_48, 0.134, 0.05]
+          - [xp1_34, 0.255, 0.05]
+          - [xp1_37, 0.115, 0.05]
+  - id: P04
+    name: Tín hiệu quá tải kênh I
+    group: I · Nguồn và truyền cảm quá tải
+    source: Tham số 4
+    steps:
+      - title: Kích thích +0,02 V
+        set: {set_40: 0.02}
+        check: [[xp1_37, 0.19, 0.05]]
+      - title: Kích thích +0,5 V
+        set: {set_40: 0.5}
+        check: [[xp1_37, 0.35, 0.05]]
+  - id: P05
+    name: Tín hiệu quá tải kênh II
+    group: I · Nguồn và truyền cảm quá tải
+    source: Tham số 5
+    steps:
+      - title: Kích thích −0,6 V
+        set: {set_41: -0.6}
+        check: [[xp1_34, 0.37, 0.05]]
+      - title: Kích thích +0,6 V
+        set: {set_41: 0.6}
+        check: [[xp1_34, 0.17, 0.05]]
+  - id: P06
+    name: Tín hiệu quá tải kênh III
+    group: I · Nguồn và truyền cảm quá tải
+    source: Tham số 6
+    steps:
+      - title: Kích thích +0,16 V
+        set: {set_42: 0.16}
+        check: [[xp1_48, 0.25, 0.05]]
+      - title: Kích thích +0,4 V
+        set: {set_42: 0.4}
+        check: [[xp1_48, 0.45, 0.05]]
+
+  # ── II · Panel 1101K.11 ──
+  - id: P07
+    name: Động cơ M1/M2
+    group: II · Panel 1101K.11
+    source: Tham số 7
+    steps:
+      - title: Kích thích +3 V
+        set: {set_40: 3}
+        check: [[xp1_50, 8.5, 0.2]]
+      - title: Kích thích −3 V
+        set: {set_40: -3}
+        check: [[xp1_50, -8.5, 0.2]]
+  - id: P08
+    name: Động cơ M3/M4
+    group: II · Panel 1101K.11
+    source: Tham số 8
+    steps:
+      - title: Kích thích +3 V
+        set: {set_41: 3}
+        check: [[xp1_49, 8.5, 0.2]]
+      - title: Kích thích −3 V
+        set: {set_41: -3}
+        check: [[xp1_49, -8.5, 0.2]]
+  - id: P09
+    name: Động cơ M5/M6
+    group: II · Panel 1101K.11
+    source: Tham số 9
+    steps:
+      - title: Kích thích +3 V
+        set: {set_42: 3}
+        check: [[xp1_14, -9, 0.2]]
+      - title: Kích thích −3 V
+        set: {set_42: -3}
+        check: [[xp1_14, 9, 0.2]]
+  - id: P10
+    name: Điều khiển kênh I
+    group: II · Panel 1101K.11
+    source: Tham số 10
+    steps:
+      - title: Xung 10 kHz / 4,5 Vpp tại 43/44XP1; kích thích +3 V
+        set: {set_43: 4.5, set_44: 4.5, set_22: 3}
+        check: [[xp1_63, -6.5, 0.2]]
+      - title: Giữ xung; kích thích −3 V
+        set: {set_22: -3}
+        check: [[xp1_63, 6.5, 0.2]]
+  - id: P11
+    name: Điều khiển kênh II
+    group: II · Panel 1101K.11
+    source: Tham số 11
+    steps:
+      - title: Xung 10 kHz / 4,5 Vpp tại 43/44XP1; kích thích +3 V
+        set: {set_43: 4.5, set_44: 4.5, set_32: 3}
+        check: [[xp1_56, -6.5, 0.2]]
+      - title: Giữ xung; kích thích −3 V
+        set: {set_32: -3}
+        check: [[xp1_56, 6.5, 0.2]]
+  - id: P12
+    name: Điều khiển kênh III
+    group: II · Panel 1101K.11
+    source: Tham số 12
+    steps:
+      - title: Xung 10 kHz / 4,5 Vpp tại 43/44XP1; kích thích +3 V
+        set: {set_43: 4.5, set_44: 4.5, set_42: 3}
+        check: [[xp1_14, -8.5, 0.2]]
+      - title: Giữ xung; kích thích −3 V
+        set: {set_42: -3}
+        check: [[xp1_14, 8.5, 0.2, "BT-03/BT-05: ±0,2 V như nhánh đối xứng, người dùng chỉ định tạm 2026-11-18"]]
+
+  # ── III · Panel 1101K.19-1 ──
+  - id: P13
+    name: Hiệu chỉnh quy không kênh I
+    group: III · Panel 1101K.19-1
+    source: Tham số 13
+    steps:
+      - title: Kích thích 0 V
+        set: {set_22: 0}
+        check: [[xp1_26, 0, 0.2]]
+  - id: P14
+    name: Hiệu chỉnh quy không kênh II
+    group: III · Panel 1101K.19-1
+    source: Tham số 14
+    steps:
+      - title: Kích thích 0 V
+        set: {set_32: 0}
+        check: [[xp1_25, 0, 0.2]]
+  - id: P15
+    name: Điều khiển quá tải kênh I
+    group: III · Panel 1101K.19-1
+    source: Tham số 15
+    steps:
+      - title: Kích thích +3 V
+        set: {set_22: 3}
+        check: [[xp1_26, 4.5, 0.2]]
+      - title: Kích thích −3 V
+        set: {set_22: -3}
+        check: [[xp1_26, -4.5, 0.2]]
+  - id: P16
+    name: Điều khiển quá tải kênh II
+    group: III · Panel 1101K.19-1
+    source: Tham số 16
+    notes:
+      - "BT-04: giữ đo 26XP1 đúng tài liệu (người dùng 2026-11-18); còn nghi vấn vì P14 dùng 25XP1."
+    steps:
+      - title: Kích thích +3 V
+        set: {set_32: 3}
+        check: [[xp1_26, 4.5, 0.2]]
+      - title: Kích thích −3 V
+        set: {set_32: -3}
+        check: [[xp1_26, -4.5, 0.2]]
+
+  # ── IV · Panel 1101K.19-3 ──
+  - id: P17
+    name: Khuếch đại theo góc kênh I
+    group: IV · Panel 1101K.19-3
+    source: Tham số 17
+    steps:
+      - title: Kích thích +0,4 V
+        set: {set_40: 0.4}
+        check: [[xp1_51, -9, 0.2]]
+      - title: Kích thích −0,4 V
+        set: {set_40: -0.4}
+        check: [[xp1_51, 9, 0.2, "BT-03/BT-05: ±0,2 V như nhánh đối xứng, người dùng chỉ định tạm 2026-11-18"]]
+  - id: P18
+    name: Khuếch đại theo góc kênh II
+    group: IV · Panel 1101K.19-3
+    source: Tham số 18
+    notes:
+      - "BT-06: giữ −0,3 V đúng tài liệu (P17 dùng ±0,4 V)."
+    steps:
+      - title: Kích thích +0,4 V
+        set: {set_41: 0.4}
+        check: [[xp1_52, -9, 0.2]]
+      - title: Kích thích −0,3 V
+        set: {set_41: -0.3}
+        check: [[xp1_52, 9, 0.2]]
+  - id: P19
+    name: Khuếch đại theo góc kênh III
+    group: IV · Panel 1101K.19-3
+    source: Tham số 19
+    steps:
+      - title: Kích thích 0.14 V
+        set: {set_42: 0.14}
+        check: [[xp1_29, 0, 0.2]]
+      - title: Kích thích 0.09 V
+        set: {set_42: 0.09}
+        check: [[xp1_29, -8.5, 0.2]]
+      - title: Kích thích 0.25 V
+        set: {set_42: 0.25}
+        check: [[xp1_29, 8.5, 0.2]]
+
+  # ── V · Panel 1101K.19-4 ──
+  - id: P20
+    name: Ngắt K1 khi có ОТКЛ ΩI, không CX4
+    group: V · Panel 1101K.19-4
+    source: Tham số 20
+    preparation: section_v
+    steps:
+      - title: "Lệnh ОТКЛ ΩI: mức 0 tại 15XP1 (không CX4)"
+        set: {set_15: 0}
+        check: [{signal: xp1_50, nominal: 8.5, tolerance: 0.2, absolute: true, basis: "BT-08: kiểm |U| = 8,5 ± 0,2 V, chấp nhận cả hai dấu (người dùng chỉ định tạm 2026-11-18)"}]
+  - id: P21
+    name: Ngắt K3 khi có ОТКЛ ΩII, không CX4
+    group: V · Panel 1101K.19-4
+    source: Tham số 21
+    preparation: section_v
+    steps:
+      - title: "ОТКЛ ΩII: mức 0 tại 23XP1 (không CX4); +3 V vào 54XP1"
+        set: {set_23: 0, set_54: 3}
+        check: [[xp1_49, 8.5, 0.2, "BT-09, người dùng chỉ định tạm 2026-11-18"]]
+      - title: Giữ ОТКЛ ΩII; −3 V vào 54XP1
+        set: {set_54: -3}
+        check: [[xp1_49, -8.5, 0.2, "BT-09, người dùng chỉ định tạm 2026-11-18"]]
+  - id: P22
+    name: Đóng K1/K3 khi có CX4
+    group: V · Panel 1101K.19-4
+    source: Tham số 22
+    preparation: section_v
+    steps:
+      - title: "Lệnh CX4: mức 0 tại 12XP1"
+        set: {set_12: 0}
+        check:
+          - [xp1_50, 8.5, 0.2, "BT-10: dấu tạm, người dùng chỉ định tạm 2026-11-18"]
+          - [xp1_49, -8.5, 0.2, "BT-10: dấu tạm, người dùng chỉ định tạm 2026-11-18"]
+  - id: P23
+    name: Ngắt K2 khi không có CX3
+    group: V · Panel 1101K.19-4
+    source: Tham số 23
+    preparation: section_v
+    notes:
+      - "BT-11: P23 ghi \"không có CX3\" nhưng vẫn cấp 5 V vào 13XP1; giữ nguyên văn theo người dùng, còn nghi vấn."
+    steps:
+      - title: "Lệnh CX3: 5 V tại 13XP1"
+        set: {set_13: 5}
+        check: [[xp1_50, 8, 0.2, "BT-11: đúng nguyên văn (cả P23/P24 cấp 5 V vào 13XP1), dấu tạm, người dùng chỉ định tạm 2026-11-18"]]
+  - id: P24
+    name: Đóng K2 khi có CX3
+    group: V · Panel 1101K.19-4
+    source: Tham số 24
+    preparation: section_v
+    notes:
+      - "BT-11: P23 ghi \"không có CX3\" nhưng vẫn cấp 5 V vào 13XP1; giữ nguyên văn theo người dùng, còn nghi vấn."
+    steps:
+      - title: "Lệnh CX3: 5 V tại 13XP1"
+        set: {set_13: 5}
+        check: [[xp1_49, -8, 0.2, "BT-11: đúng nguyên văn (cả P23/P24 cấp 5 V vào 13XP1), dấu tạm, người dùng chỉ định tạm 2026-11-18"]]

@@ -4,9 +4,8 @@ Hợp đồng truyền thông giữa phần mềm PC và bo CPU **STM32F407VETx*
 
 - Code thực hiện giao thức (hàm gửi/nhận, bộ chạy bài, COM ảo, log, debug): [03 Luồng Modbus](03_LUONG_MODBUS_TRONG_CODE.md).
 - Firmware CPU và bo con, chu kỳ vòng lặp, bảng đi dây A45, đề xuất sửa firmware: [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md).
-- Bản đồ thanh ghi trong code: `CPU_V11` trong `src/common/stm32.py` (`hardware.cpu_map = "CPUv1.1"`, mặc định). Ánh xạ tín hiệu ↔ thanh ghi: `configs/a45/hardware.json` → `stm32_io` ([06 Cấu hình](06_CAU_HINH_PROFILE.md#stm32_io)).
+- Bản đồ thanh ghi trong code: `CPU_V11` trong `src/common/stm32.py` (`hardware.cpu_map = "CPUv1.1"`, mặc định). Ánh xạ tín hiệu ↔ thanh ghi: `benches/a45/hardware.py` ([06 Cấu hình](06_CAU_HINH_PROFILE.md#hardwarepy)).
 - Căn cứ chọn bản đồ (quyết định người dùng, lý do gom nhóm, yêu cầu firmware): `Yeu cau gia thu.md` mục 11. Mã nguồn firmware (ngoài repo): `D:\01_Projects\2026_DT_Chinh\PM_STM32\CPUv1.1 For DK_QDT` (`Inc/System_Register.h`, `Inc/main.h`, `Src/main.c`).
-- Tham khảo lịch sử: bản phân tích firmware CPUv1.0 cũ [nguon/PHAN_TICH_GIAO_THUC_VA_LUONG_CODE.md](nguon/PHAN_TICH_GIAO_THUC_VA_LUONG_CODE.md) (giữ nguyên; bản đồ và ví dụ CRC trong đó không còn đúng).
 - Hiện trạng và điểm phải kiểm khi lên mạch: `PROGRESS.md`.
 
 ## Mục lục
@@ -22,7 +21,6 @@ Hợp đồng truyền thông giữa phần mềm PC và bo CPU **STM32F407VETx*
 - [4. Biểu diễn và giải mã (`src/protocol.py`)](#4-biểu-diễn-và-giải-mã-srcprotocolpy)
 - [5. Quy tắc an toàn giao dịch](#5-quy-tắc-an-toàn-giao-dịch)
 - [6. Ví dụ khung](#6-ví-dụ-khung)
-- [Phụ lục A. Giao thức A45 v1 cũ (không dùng cho MCU)](#phụ-lục-a-giao-thức-a45-v1-cũ-không-dùng-cho-mcu)
 
 ## 1. Đường truyền và cấu hình serial
 
@@ -44,7 +42,7 @@ flowchart LR
 |---|---|
 | Vai trò | PC = Modbus RTU **Master**; **một** bo CPU STM32 = Slave (`USART2`). CPU tự điều phối các bo con (RLMatrix, RLMUX, RLPW, module đo) qua bus riêng `USART1`; PC không giao tiếp trực tiếp với bo con (phần mềm chặn bằng `Backend.check_cpu_slave()`) |
 | Vật lý | RS485 hai dây (`PD5` TX, `PD6` RX, `PD7` điều khiển hướng thu/phát tự động). Cần bộ chuyển USB–RS485; không nối USB–UART TTL trực tiếp vào A/B |
-| Mặc định | Slave ID theo profile (`hardware.json` → `stm32_io.slave`; firmware dùng `8 + Read_board_ID()`, mạch A45 trả lời ở **11**), **115200** baud, **8N1**, không flow control |
+| Mặc định | Slave ID theo cấu hình giá thử (`slave` trong `hardware.py`; firmware dùng `8 + Read_board_ID()`, mạch A45 trả lời ở **11**), **115200** baud, **8N1**, không flow control |
 | Timeout | 1000 ms mặc định (chỉnh 100–10000 ms trong Chi tiết); `setNumberOfRetries(0)` (không tự gửi lại) |
 | Khung/CRC | Qt `QModbusRtuSerialClient` đóng khung RTU, tính CRC16 Modbus và canh khoảng lặng frame (`T3.5`) |
 
@@ -144,8 +142,8 @@ Cột "Bộ chạy bài" cho biết thanh ghi có thuộc `bench_writable` của
 | 9–10 | `SW01`, `SW02` | bo switch ID 1 (không lắp; firmware không gửi) | có (không dùng) |
 | **11** | **`MUX`** | **RLMUX 1 (ID 10)**: byte thấp = kênh MUX1, byte cao = kênh MUX2 (kênh 0–31) | có |
 | **12** | **`MUX2`** | **RLMUX 2 (ID 11)**, cùng mã hóa | có |
-| **13** | **`MUX3`** | **RLMUX 3 (ID 12)**, dự phòng (cờ `USE_MUX3`) | có |
-| **14** | **`MUX4`** | **RLMUX 4 (ID 13)**, dự phòng (cờ `USE_MUX4`) | có |
+| **13** | **`MUX3`** | **RLMUX 3 (ID 12)**, dự phòng, CPU gửi mỗi vòng (`USE_MUX3 = 1` từ 2026-12-08) | có |
+| **14** | **`MUX4`** | **RLMUX 4 (ID 13)**, dự phòng, CPU gửi mỗi vòng (`USE_MUX4 = 1` từ 2026-12-08) | có |
 | **15** | **`Power`** | **RLPW (ID 3)**: 16 bit chuyển **nguyên vẹn** tới bo, bit 0–11 → RL1–RL12. Ánh xạ A45: `Yeu cau gia thu.md` mục 9.3 | có |
 | 16 | `DataO1` | lệnh encoder: bit 15 En, bit 14 Dir, bit 0–13 chu kỳ ms (**tự xóa**) | không |
 | 17 | `DataO2` | số xung encoder (**tự xóa**) | không |
@@ -241,18 +239,4 @@ Exception ghi ngoài mảng    : 0B 86 02 E3 A3                   (FC06 tới in
 
 Khung `FC03` và `FC06 Power` được kiểm tự động trong `tests/test_virtual_port.py`. Khung trên bus nội bộ USART1 tới bo con: [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 3.
 
-Phần mềm PC luôn để thư viện Qt tự tính và kiểm tra CRC; không dùng các chuỗi byte hard-code để giao tiếp. COM ảo tính CRC bằng `protocol.crc16_modbus`, đã kiểm với vector chuẩn `01 03 00 00 00 01 84 0A`. Ba ví dụ CRC trong bản phân tích CPUv1.0 cũ (`docs/nguon/`) bị sai; không dùng.
-
-## Phụ lục A. Giao thức A45 v1 cũ (không dùng cho MCU)
-
-Đề xuất của dự án trước khi có tài liệu firmware STM32. **Không yêu cầu firmware hiện tại thực hiện**, không bọc vào giao dịch STM32. Hiện còn tồn tại trong mã nguồn vì:
-- phục vụ adapter `mock` của bộ chạy bài (cấu hình thứ hai `alternative_profile` trong `tests/test_bench.py`);
-- validator vẫn bắt buộc `hardware.wire_signals` liệt kê mọi tín hiệu (1–80 kênh, ID duy nhất);
-- hàm `SerialConnection.exchange_frame()` và công cụ `tests.preview_protocol`.
-
-Tóm tắt (chi tiết nằm trong mã: `src/common/wire.py`, `WireCodec` trong `src/protocol.py`, `SimulatedController` trong `src/simulator.py`, test `tests/test_wire_protocol.py`):
-- Khung truyền: `A5 5A | version 01 | node | opcode | flags | session u32 | sequence u32 | length u16 | payload | CRC-16/CCITT-FALSE`, big-endian, tối đa 1042 byte.
-- Lệnh: `HELLO 0x01`, `SNAPSHOT 0x02`, `PREPARE 0x10`, `APPLY 0x11`, `FINISH 0x12`; báo lỗi bằng `flags = 03` + mã lỗi `u16`.
-- Khi bọc qua Modbus: thanh ghi `COMMIT 0x0FFF`, `request mailbox 0x1000`, `response mailbox 0x2000` (522 thanh ghi mỗi vùng).
-
-Bản đầy đủ cũ (`COMMUNICATION_PROTOCOL.md`, `MODBUS_CONTRACT.md`) đã gộp vào tài liệu này ngày 2026-11-18; bản gốc còn lưu trong `.backup/GUI_2026-11-18_00-15-14_UTC+07_before-docs-consolidation.zip`. Chỉ loại bỏ hẳn phần A45 v1 khi đã thay thế adapter `mock` và các bài test liên quan.
+Phần mềm PC luôn để thư viện Qt tự tính và kiểm tra CRC; không dùng các chuỗi byte hard-code để giao tiếp. COM ảo tính CRC bằng `protocol.crc16_modbus`, đã kiểm với vector chuẩn `01 03 00 00 00 01 84 0A`.

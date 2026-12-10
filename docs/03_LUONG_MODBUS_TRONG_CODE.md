@@ -231,7 +231,7 @@ measure          → mỗi nhóm tín hiệu đo: ghi MUX = số kênh → chờ
 finish           → cleanup → safe_state (dừng tay cũng đi qua bước này)
 ```
 
-- **Ánh xạ `Stm32IoMap`** đọc từ `hardware.json` → `stm32_io`. Ý nghĩa các kiểu output (`bit`, `pin`) và input (`adc`, `module`, `link`, `manual`): [06 Cấu hình](06_CAU_HINH_PROFILE.md#stm32_io); phân bổ A45: [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 10; thao tác trong code: mục 5.
+- **Ánh xạ `Stm32IoMap`** dựng từ `hardware.stm32_io` mà `hardware.py` của giá thử sinh ra. Ý nghĩa các kiểu output (rơ-le `bit`, chân matrix `pin`) và input (`adc`, `module`, `link`, `manual`): [06 Cấu hình](06_CAU_HINH_PROFILE.md#hardwarepy); phân bổ A45: [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 10; thao tác trong code: mục 5.
 - **Ngắt trước đóng sau** (`break_ms`): khi một bước vừa nhả vừa đóng rơ-le (đổi +3 V → −3 V trên một chân, AC 36 V → 22 V), bộ chạy bài ghi phần nhả trước, chờ `break_ms` kể từ ACK để vòng lặp CPU đã thực thi, rồi mới ghi phần đóng. **Liên động** `interlocks` (ví dụ `ac_36v` / `ac_22v`) bị từ chối ngay khi tính ảnh DO.
 - **Giới hạn vùng ghi**: Bộ chạy bài chỉ được phép ghi các thanh ghi `bench_writable` của bản đồ CPU (`Mode`, `Plan`, `Block`, `Cabinet`, `Status`, `DisplayOut`, `DAC_val`, `DOUT`, `SW01`, `SW02`, `MUX`…`MUX4`, `Power`, `DataO4`, `DataO5`, `Matrix0`…`Matrix4_1`; [02 Giao thức](02_GIAO_THUC_MODBUS.md) mục 3.1). **Không bao giờ** tự ghi `DataO1`/`DataO2` (encoder tự xóa), `DataO3` (SSI), `CDT`, `DataT…` hoặc index `0`. Bit mà firmware tự bật ở chế độ HMI (`hmi_forced_bits`) không được gán cho output nào.
 - **Lưu vết và đánh giá**: Biên nhận ACK được lưu vào `attempt.transactions` với ghi chú *"chưa xác nhận đầu ra vật lý"*. Kết luận `PASS`/`FAIL` chỉ đến từ số đo `FC03` hợp lệ sau thời gian chờ ổn định, hoặc số người vận hành nhập. Check có `absolute: true` so `|giá trị|` với `nominal ± tolerance`.
@@ -316,7 +316,7 @@ SerialConnection.read_registers/write_registers
   → _deliver(): parse byte như Qt (CRC, slave, FC, exception) → reply._finish → reply.finished
 ```
 
-`Stm32Simulator` mô phỏng vòng lặp CPU (`loop_ms`): lệnh ghi chỉ có hiệu lực ở đầu vòng sau, DI phản ánh vòng đã chạy xong. Số đo lấy theo kích thích đọc ngược từ DO (`io_map.inverse`) và bảng `mock.json → stm32_cases`.
+`Stm32Simulator` mô phỏng vòng lặp CPU (`loop_ms`): lệnh ghi chỉ có hiệu lực ở đầu vòng sau, DI phản ánh vòng đã chạy xong. Số đo lấy theo kích thích đọc ngược từ DO (`io_map.inverse`) và bảng `mock.yaml → stm32_cases`.
 
 ### Hành vi của CPU giả lập
 
@@ -328,7 +328,7 @@ SerialConnection.read_registers/write_registers
   - exception 03 khi sai số lượng/độ dài; 01 với FC khác.
   - **Khác firmware có chủ đích**: COM ảo trả exception 02 khi vượt bản đồ (54 DI / 40 DO), còn firmware thật nhận tới index 63 (mảng 64 word, phần dư không dùng; [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 6). Mục đích là bắt lỗi phía PC.
   - FC17 không mô phỏng vì PC không dùng.
-- **Vòng lặp chính CPU** (`mock.json` → `stm32_timing.loop_ms`, đang giả định 50 ms; mạch A45 ước tính ≈ 60–70 ms, [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 2):
+- **Vòng lặp chính CPU** (`mock.yaml` → `stm32_timing.loop_ms`, đang giả định 50 ms; mạch A45 ước tính ≈ 60–70 ms, [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 2):
   - lệnh ghi được ACK ngay, nhưng chỉ có hiệu lực ở đầu vòng lặp kế tiếp;
   - FC03 trả bản DI chép ở vòng lặp đã chạy xong gần nhất;
   - đọc quá sớm sau khi đổi MUX hoặc kích thích sẽ nhận kênh cũ và bài FAIL, giống mạch thật.
@@ -337,7 +337,7 @@ SerialConnection.read_registers/write_registers
 - Module đo: bộ đếm `Cnt_*` tăng mỗi vòng, `MeasValid` bật; số đo lấy từ `stm32_cases` như ADC.
 - `MUX` không chọn kênh đo nào (ví dụ kênh an toàn 31): các thanh ghi đo trả giá trị cố định (phục vụ màn hình chẩn đoán).
 - Khi bộ chạy bài chọn kênh `MUX`:
-  - ADC trả phản hồi demo từ `mock.json` → `stm32_cases`, dựa trên **kích thích đọc ngược từ ảnh DO đang thực thi** (`Stm32IoMap.inverse()`);
+  - ADC trả phản hồi demo từ `mock.yaml` → `stm32_cases`, dựa trên **kích thích đọc ngược từ ảnh DO đang thực thi** (`Stm32IoMap.inverse()`);
   - `Mode ≠ 1` thì coi như không có kích thích;
   - sai bit hoặc sai đầu vào matrix → ADC trả 0 → FAIL; một chân bị đóng hai nguồn cùng lúc (chập) cũng không khớp case nào;
   - mức DAC khớp case trong phạm vi nửa bước DAC (lượng tử);
@@ -375,9 +375,9 @@ Các hàm này không có I/O nên test được độc lập. Muốn hiểu m�
 |---|---|---|
 | `TRANSACTION_TIMEOUT_MS = 1000` | `common/testing.py` | Timeout Qt cho COM ảo; COM thật lấy `timeout_ms` trong Chi tiết kết nối |
 | `timeout_ms + 1000` | `SerialConnection.deadline` | Chốt chặn nếu Qt không báo xong |
-| `OPERATION_TIMEOUT_MS = 2500` + `Device._plan_seconds()` | `Backend.deadline` | Hạn của mỗi chuỗi trong máy trạng thái: 0,5 s/giao dịch (`TRANSACTION_BUDGET_S`) + các lần chờ đã lên kế hoạch (`di_update_ms`, `mux_settle_ms`, `break_ms`, `settle_ms` + `MODULE_TIMEOUT_MS` của module), nên tăng thời gian chờ trong `hardware.json` không làm quá hạn |
-| `break_ms` | `hardware.json → stm32_io` | Chờ giữa pha nhả và pha đóng rơ-le |
-| `di_update_ms + mux_settle_ms` | `hardware.json → stm32_io` | Chờ từ ACK ghi cuối tới khi đọc DI |
+| `OPERATION_TIMEOUT_MS = 2500` + `Device._plan_seconds()` | `Backend.deadline` | Hạn của mỗi chuỗi trong máy trạng thái: 0,5 s/giao dịch (`TRANSACTION_BUDGET_S`) + các lần chờ đã lên kế hoạch (`di_update_ms`, `mux_settle_ms`, `break_ms`, `settle_ms` + `MODULE_TIMEOUT_MS` của module), nên tăng thời gian chờ trong `hardware.py` không làm quá hạn |
+| `break_ms` | `hardware.py` | Chờ giữa pha nhả và pha đóng rơ-le |
+| `di_update_ms + mux_settle_ms` | `hardware.py` | Chờ từ ACK ghi cuối tới khi đọc DI |
 | `READ_STALE_MS` | `common/stm32.py` | Hạn hiển thị của mảng DI trên bảng |
 
 ## 10. Log có sẵn
@@ -524,7 +524,7 @@ print(len(io.phases(io.safe_image(), img)))  # 1 pha (chỉ đóng, không cần
 print(io.groups(['xp1_50']))                 # [(('MUX', 7940), ['xp1_50'])]: MUX = 0x1F04
 ```
 
-Kết quả trên là output thật với profile A45. Tên tín hiệu lấy từ `system.json → signals`. Giá trị action phải khớp `on_value` / `levels` trong `hardware.json`; giá trị khác bị `apply()` từ chối.
+Kết quả trên là output thật với profile A45. Tên tín hiệu là danh mục `Profile.signals` (tự sinh từ `hardware.py`). Giá trị action phải khớp `on_value` của rơ-le / mức nguồn của bo matrix; giá trị khác bị `apply()` từ chối.
 
 Ngoài ra, chọn kịch bản lỗi (timeout, disconnect, slow…) ở trang Kiểm tra để xem phần mềm phản ứng với lỗi đường truyền trên COM ảo. Mỗi file trong `tests/` cũng là ví dụ gọi trực tiếp các hàm trên.
 
@@ -558,9 +558,9 @@ from PySide6.QtCore import QByteArray
 raw_finished = Signal(object, str)        # (dict | None, lỗi)
 
 def raw_request(self, slave, function, data: bytes):
-    if self.state != 'open' or not self.client or self.settings.adapter != 'rtu':
+    if self.state != 'open' or not self.client:
         raise ValueError('Hãy mở kết nối Modbus RTU trước.')
-    if self.reply is not None or self._wire is not None:
+    if self.reply is not None:
         raise ValueError('Đang chờ phản hồi giao dịch trước.')
     client = self.client
     self._request = dict(slave=slave, function=function, data=data)
@@ -603,7 +603,7 @@ def _raw_done(self, client, reply):
 
 ### 14.4. Tự kiểm soát từng byte (bỏ Qt Modbus)
 
-Trong `SerialConnection.open()`, `adapter='uart'` dùng `QSerialPort` thô. Đường A45 v1 cũ dùng adapter này qua `exchange_frame()` / `_receive_uart()` / `FrameStream`. Có thể dựng một client RTU riêng trên đó:
+`SerialConnection` chỉ còn client Qt Modbus RTU (đường UART/khung A45 v1 cũ đã gỡ 2026-12-10). Có thể dựng một client RTU riêng trên `QSerialPort` thô, truyền vào `SerialConnection(rtu_factory=...)` như `VirtualRtuClient`:
 
 - gửi `rtu_adu(slave, pdu)`;
 - gom byte nhận, nhận diện hết khung bằng khoảng lặng T3.5 (khoảng 1,75 ms ở 115200 baud) hoặc bằng độ dài dự kiến theo mã hàm;

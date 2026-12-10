@@ -90,11 +90,6 @@ class RealBenchTests(unittest.TestCase):
         self.assertEqual(b.connection, 'Không có phản hồi STM32 (slave 11)')
         self.assertFalse(b.can_start)
 
-    def test_uart_is_not_offered(self):
-        b = self.backend()
-        with self.assertRaises(ValueError):
-            b.connect_serial(SerialSettings('uart', 'COM_BENCH', 115200))
-
     def test_self_test_runs_on_real_hardware_after_confirmation(self):
         b = self.backend()
         self.connect_real(b)
