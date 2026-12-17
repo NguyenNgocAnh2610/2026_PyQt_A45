@@ -5,9 +5,9 @@ Changing one bank must never shift or alias the other bank.
 
 Register map of firmware "CPUv1.1 For DK_QDT", grouped map of 2026-11-25
 (PM_STM32, Inc/System_Register.h): DO 40 words (MUX…MUX4 11–14, Power 15,
-Matrix of four RLMatrix boards 21–28, CDT 29), DI 54 words (module readings
-13–19, DIN 20, UART buffers 27–49, status BoardErr/LoopCnt/ModeEcho/BootId
-50–53), arrays of 64 words. Slave ID = 8 + board ID switch.
+Matrix of four RLMatrix boards 21–28, CDT 29), DI 54 words (13–19 reserved,
+always 0, ex CPU-read meter block removed 2026-12-14; DIN 20, UART buffers
+27–49, status BoardErr/LoopCnt/ModeEcho/BootId 50–53), arrays of 64 words. Slave ID = 8 + board ID switch.
 ``hardware.cpu_map`` names the map (only "CPUv1.1"; the CPUv1.0 firmware was
 retired 2026-12-06). Code resolves registers by name (``CpuMap.write_index``).
 """
@@ -15,8 +15,6 @@ from dataclasses import dataclass, field
 
 
 DEFAULT_SLAVE = 11  # A45 CPU board: 8 + ID switch 3. Profiles set their own (stm32_io.slave).
-DEFAULT_BAUDRATE = 115200
-READ_STALE_MS = 2000  # PC display policy, NOT the age of an MCU ADC conversion.
 
 # Test-runner I/O map (hardware.stm32_io). A mapping is 'assumed' until checked
 # on the real bench; 'unsupported' means the hardware cannot drive/measure it.
@@ -65,9 +63,6 @@ class CpuMap:
     def read_index(self, name):
         return self._read_index[name]
 
-    def has_write(self, name):
-        return name in self._write_index
-
     def has_read(self, name):
         return name in self._read_index
 
@@ -80,12 +75,15 @@ _V11_DO = (('Null', 'Mode', 'Plan', 'Block', 'Cabinet', 'Status', 'DisplayOut', 
            + MATRIX_REGISTERS + ('CDT',) + tuple(f'DataT{i}' for i in range(10)))
 _V11_DI = (('Null', 'Mode', 'Plan', 'Block', 'Cabinet', 'Status', 'DisplayIN',
             'ADC0_val', 'ADC1_val', 'ADC2_val', 'ADC3_val', 'ADC4_val', 'Ohm_val',
-            'I_AC', 'I_DC', 'U_AC', 'MeasValid', 'Cnt_I_AC', 'Cnt_I_DC', 'Cnt_U_AC',
+            # 13–19: reserved, always 0. Was the meter block read by the CPU (I_AC/I_DC/U_AC/MeasValid/Cnt_*),
+            # removed 2026-12-14 (meters are read by the PC on its own RS485 bus); kept so DIN/DataR/status
+            # addresses do not move.
+            'Reserved13', 'Reserved14', 'Reserved15', 'Reserved16', 'Reserved17', 'Reserved18', 'Reserved19',
             'DIN', 'DataI1', 'DataI2', 'DataI3', 'DataI4', 'DataI5', 'CDN')
            + tuple(f'DataR1_{i}' for i in range(5)) + tuple(f'DataR2_{i}' for i in range(5))
            + tuple(f'DataR3_{i}' for i in range(8)) + tuple(f'DataR4_{i}' for i in range(5))
            + ('BoardErr', 'LoopCnt', 'ModeEcho', 'BootId'))
-# BoardErr (firmware BERR_*: sub-boards and meters that did not answer the CPU)
+# BoardErr (firmware BERR_*: sub-boards that did not answer the CPU)
 # is shown raw only; the PC does not judge it (sub-boards are the CPU's business).
 
 CPU_V11 = CpuMap(
@@ -100,7 +98,7 @@ CPU_V11 = CpuMap(
     array_words=64,
     uart_buffers=(('DataR1', 27, 5), ('DataR2', 32, 5), ('DataR3', 37, 8), ('DataR4', 45, 5)),
     notes=('CPUv1.1 For DK_QDT, bản đồ gom nhóm 2026-11-25: MUX…MUX4 11–14, Power 15, Matrix 4 bo 21–28, CDT 29; '
-           'DI: số đo module 13–19, trạng thái 50–53; slave = 8 + công tắc ID trên bo.'),
+           'DI: 13–19 dự phòng (luôn 0), trạng thái 50–53; slave = 8 + công tắc ID trên bo.'),
     # main.c vòng while(1): Matrix 1–4 → MUX 1–4 → Power; HMI/bo switch không gửi.
     forwards=((('Matrix0', 'Matrix1'), 'RLMatrix 1', 6, 1), (('Matrix2_0', 'Matrix2_1'), 'RLMatrix 2', 7, 1),
               (('Matrix3_0', 'Matrix3_1'), 'RLMatrix 3', 8, 1), (('Matrix4_0', 'Matrix4_1'), 'RLMatrix 4', 9, 1),
@@ -131,6 +129,7 @@ class Stm32RegisterBanks:
     source: object = None  # (simulation, slave); never mix two devices' data.
     read_valid: bool = False
     received_at: float = 0.0
+    received_clock: str = ''  # Wall-clock time of the last read, shown in the dialog.
     last_ack: object = None  # Receipt of captured request, not output state.
     # Last RTU frames per source {simulation: {'TX': bytes, 'RX': bytes}},
     # rebuilt from the PDU with a recomputed CRC (Qt hides raw bytes).
@@ -146,4 +145,5 @@ class Stm32RegisterBanks:
     def invalidate(self):
         self.read_valid = False
         self.received_at = 0.0
+        self.received_clock = ''
         self.last_ack = None

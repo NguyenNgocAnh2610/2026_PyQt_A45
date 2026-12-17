@@ -14,14 +14,15 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from src.backend import Backend
-from src.common.profiles import ProfileError, load_profile, validate_profile, stm32_io_map
+from src.common.profiles import ProfileError, validate_profile, stm32_io_map
+from tests.bench_profiles import load_profile
 from src.common.stm32 import CPU_V11
 from src.common.testing import Mode
-from src.protocol import Stm32IoMap, crc16_modbus, rtu_adu, rtu_request_pdu, split_rtu_adu
+from src.protocol import crc16_modbus, rtu_adu, rtu_request_pdu, split_rtu_adu
 from src.simulator import Stm32RtuSlave, Stm32Simulator
 from src.virtual_port import VirtualLine, create_virtual_connection
 
-SUPPLIES = [{'signal': s, 'value': 1} for s in ('ac_22v', 'dc_27v', 'dc_15v_pos', 'dc_15v_neg')]
+SUPPLIES = [{'signal': s, 'value': 1} for s in ('ac_on', 'dc_15v_pos', 'dc_27v', 'dc_15v_neg', 'dc_10v24_neg', 'dc_5v')]
 V11 = CPU_V11
 W, R = V11.write_index, V11.read_index
 
@@ -99,15 +100,15 @@ class CpuLoopLatencyTests(unittest.TestCase):
         now = [10.0]
         sim = Stm32Simulator(slave=11, io_map=io, cases=p.fixtures['stm32_cases'], clock=lambda: now[0], loop_ms=50)
         image = io.apply(io.safe_image(), SUPPLIES + [{'signal': 'set_40', 'value': 3}])
-        image = io.mux_select(image, 'MUX', io.mux_word(io.inputs['xp1_50']))
-        adc3 = V11.read_index('ADC3_val') - 1
+        image = io.mux_select(image, 'MUX2', io.mux_word(io.inputs['xp1_50']))
+        adc0 = V11.read_index('ADC0_val') - 1
         for address, words in io.writes(None, image):
             sim.write(11, address, words)  # ACKed immediately, executed later.
-        self.assertEqual(sim.read(11)[adc3], 1200)  # Still the old DI copy.
+        self.assertEqual(sim.read(11)[adc0], 1234)  # Still the old DI copy.
         now[0] += 0.060
-        self.assertEqual(sim.read(11)[adc3], 1200)  # Loop running it has not finished.
+        self.assertEqual(sim.read(11)[adc0], 1234)  # Loop running it has not finished.
         now[0] += 0.045
-        self.assertEqual(sim.read(11)[adc3], 850)  # ≤ 2 loops after the write.
+        self.assertEqual(sim.read(11)[adc0], 850)  # ≤ 2 loops after the write.
 
     def test_loop_counter_advances_once_per_loop(self):
         now = [10.0]
@@ -245,7 +246,8 @@ class RunnerOverVirtualPortTests(unittest.TestCase):
         frames = b.stm32.frames[True]
         self.assertEqual(frames['TX'][:2], bytes([11, 3]))  # Slave 11; supplies kept, last frame = FC03 read.
         power = V11.write_index('Power')
-        self.assertEqual(b.device.stm32_simulator.mod_buf_to_write[power], 1 << 6 | 1 << 10 | 1 << 11)
+        self.assertEqual(b.device.stm32_simulator.mod_buf_to_write[power], 0b11111)  # 5 DC supplies held.
+        self.assertGreaterEqual(b.device.meter_line.frames, 10 * 3)  # 10 meters × 3 readings, RTU bytes.
         self.assertEqual(split_rtu_adu(frames['RX'])[0], 11)
 
     def test_too_short_wait_after_mux_reads_the_old_channel_and_fails(self):
@@ -253,7 +255,7 @@ class RunnerOverVirtualPortTests(unittest.TestCase):
         profile.hardware['stm32_io'].update(di_update_ms=0, mux_settle_ms=0)
         b = self.run_p02(profile, tests=('P01', 'P02', 'P07'))
         attempts = {a['test_id']: a['status'] for a in b.session['attempts']}
-        # Meter readings wait for their update counter, so P01/P02 still pass;
+        # Meter readings wait settle_ms on the PC's own bus, so P01/P02 still pass;
         # the ADC read of P07 comes before the CPU loop ran the new MUX channel.
         self.assertEqual(attempts, {'P01': 'PASS', 'P02': 'PASS', 'P07': 'FAIL'})
 

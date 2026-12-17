@@ -1,14 +1,13 @@
 /* Workspace-only overrides. Login and the shared theme remain independent. */
+QMainWindow#workspace QLabel#overviewValue { color: #edf4fc; font-size: 22px; font-weight: 700; padding: 2px 0; }
+QMainWindow#workspace QLabel#overviewValue[state="success"] { color: #5ee0b5; }
+QMainWindow#workspace QLabel#overviewValue[state="warning"] { color: #f5c76b; }
+QMainWindow#workspace QLabel#overviewValue[state="error"] { color: #ff93a5; }
 QFrame#navigationCover { background: #091321; border: none; }
-QMainWindow#workspace QLabel#placeholderEyebrow { color: #68c9d8; font-size: 14px; font-weight: 600; }
-QMainWindow#workspace QLabel#placeholderTitle { color: #edf4fc; font-size: 28px; font-weight: 700; padding: 10px; }
 QMainWindow#workspace QLabel#placeholderHint { color: #95acc3; font-size: 17px; }
 QMainWindow#workspace, QWidget#workspaceRoot { background: #091321; }
 QFrame#header { background: #101e30; border-bottom: 1px solid #283a50; }
-QMainWindow#workspace QLabel#brand { color: #f1f6fc; font-size: 19px; font-weight: 700; }
-QMainWindow#workspace QLabel#brandSub { color: #7f9bb5; font-size: 14px; font-weight: 600; }
-QMainWindow#workspace QLabel#heading { color: #edf4fc; font-size: 24px; font-weight: 700; }
-QMainWindow#workspace QLabel#workspaceSubtitle { color: #8fa6bf; font-size: 14px; }
+QMainWindow#workspace QLabel#appTitle { color: #f1f6fc; font-size: 22px; font-weight: 700; }
 QMainWindow#workspace QLabel#simulation { color: #efd29a; background: #302a21; border: 1px solid #5c4d33; border-radius: 6px; padding: 5px 9px; font-size: 15px; font-weight: 600; }
 QMainWindow#workspace QLabel#connection { background: #162b3d; border: 1px solid #305269; border-radius: 8px; padding: 8px 12px; color: #b5deea; }
 QMainWindow#workspace QLabel#workspaceUser { color: #c1d2e3; padding: 0 8px; }
@@ -102,3 +101,23 @@ QFrame#sidebar QPushButton#closeWorkspace:hover { background: #8e364c; border-co
 QMessageBox#workspaceMessage { background: #111f31; }
 QMessageBox#workspaceMessage QLabel { font-size: 16px; }
 QMessageBox#workspaceMessage QPushButton { min-width: 86px; font-size: 15px; }
+QWidget#channelCheck QScrollArea#checkOutputs, QWidget#checkOutputsContent { background: transparent; border: none; }
+QWidget#channelCheck QLabel#checkValue { font-size: 26px; font-weight: 700; color: #f5f8ff; }
+QWidget#channelCheck QPushButton#lampButton[lamp="on"], QWidget#channelCheck QPushButton#lampButton[lamp="on"]:disabled { background: #1d6b4b; color: #eafff4; border: 1px solid #3ee6a0; font-weight: 700; }
+QWidget#channelCheck QPushButton#lampButton[lamp="off"], QWidget#channelCheck QPushButton#lampButton[lamp="off"]:disabled { background: #33465f; color: #f1f6fc; border: 1px solid #9db3cc; font-weight: 700; }
+QWidget#channelCheck QLabel#checkState { color: #a9bccd; }
+QWidget#channelCheck QLabel#checkState[lamp="on"] { color: #3ee6a0; font-weight: 700; }
+QFrame#stepBar { background: #13263a; border: 1px solid #2c4560; border-radius: 8px; }
+QFrame#stepBar[state="running"] { border-color: #38dcf0; }
+QFrame#stepBar[state="paused"] { background: #2d2a17; border-color: #f2c26b; }
+QFrame#stepBar QLabel#stepLabel { font-size: 16px; color: #e8f0fa; }
+QFrame#stepBar[state="paused"] QLabel#stepLabel { color: #ffd98a; font-weight: 700; }
+QMainWindow#workspace QFrame#stepBar QPushButton#nextStepButton, QMainWindow#workspace QFrame#stepBar QPushButton#remeasureButton { min-height: 26px; min-width: 150px; padding: 10px 18px; border-radius: 10px; font-size: 16px; font-weight: 700; }
+QMainWindow#workspace QFrame#stepBar QPushButton#nextStepButton { color: #06212f; background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #8be9f4,stop:1 #3fb4cb); border: 1px solid #a6f0f7; border-bottom: 2px solid #2a8ea3; }
+QMainWindow#workspace QFrame#stepBar QPushButton#nextStepButton:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #a5f0f8,stop:1 #55c4d8); border-color: #d2fbff; }
+QMainWindow#workspace QFrame#stepBar QPushButton#nextStepButton:pressed { background: #33a2b8; border-bottom-width: 1px; padding-top: 11px; }
+QMainWindow#workspace QFrame#stepBar QPushButton#remeasureButton { color: #eaf3fb; background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #3c5a78,stop:1 #2a4560); border: 1px solid #6d8fb0; border-bottom: 2px solid #1d3247; }
+QMainWindow#workspace QFrame#stepBar QPushButton#remeasureButton:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #4a6c8e,stop:1 #34536f); border-color: #9cc0e0; }
+QMainWindow#workspace QFrame#stepBar QPushButton#remeasureButton:pressed { background: #26405a; border-bottom-width: 1px; padding-top: 11px; }
+QMainWindow#workspace QFrame#stepBar QPushButton#nextStepButton:disabled, QMainWindow#workspace QFrame#stepBar QPushButton#remeasureButton:disabled { color: #8ea3b8; background: #22354a; border: 1px solid #344b61; }
+QMainWindow#workspace QLabel#monitorSource[active="true"] { color: #3ee6a0; font-weight: 700; }

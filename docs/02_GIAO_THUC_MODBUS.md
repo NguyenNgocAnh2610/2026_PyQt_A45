@@ -21,6 +21,7 @@ Hợp đồng truyền thông giữa phần mềm PC và bo CPU **STM32F407VETx*
 - [4. Biểu diễn và giải mã (`src/protocol.py`)](#4-biểu-diễn-và-giải-mã-srcprotocolpy)
 - [5. Quy tắc an toàn giao dịch](#5-quy-tắc-an-toàn-giao-dịch)
 - [6. Ví dụ khung](#6-ví-dụ-khung)
+- [7. Bus mô-đun đo RS485 của PC](#7-bus-mô-đun-đo-rs485-của-pc)
 
 ## 1. Đường truyền và cấu hình serial
 
@@ -121,7 +122,7 @@ Khi PC **ghi**, dữ liệu vào mảng `mod_buf_to_write` (`Modbus_DO`); khi PC
 Thứ tự khai báo trong struct `DataOutTypeDef` / `DataINTypeDef` (`Inc/System_Register.h`) chính là index Modbus, vì `main.c` chép nguyên mảng bằng `memcpy`. Firmware không viết cứng index nào (dùng macro `DO_IDX(tên)`). Trong code PC, tra index theo tên bằng `cpu_map.write_index()` / `read_index()`, không viết số cứng.
 
 **Điều kiện bắt buộc (`Mode = 1`)**: Trong vòng lặp `while(1)` của STM32, phải **ghi `Mode = 1`** vào địa chỉ `1` thì MCU mới chép mảng `mod_buf_to_write` vào cấu trúc `Modbus_DO` để thực thi xuống phần cứng.
-- Nếu `Mode ≠ 1`, MCU chạy theo nút bấm mặt máy (HMI) và tự bật một số nguồn (`Power` bit 7–9, khai báo `hmi_forced_bits` trong profile).
+- Nếu `Mode ≠ 1`, firmware gốc chạy theo nút bấm mặt máy (HMI) và tự bật một số nguồn (`Power` bit 7–9, khai báo `hmi_forced_bits` trong profile). Giá thử A45 không dùng HMI: người dùng bỏ phần HMI khỏi firmware CPU (2026-12-12; đề xuất khi `Mode ≠ 1` giữ mọi đầu ra tắt, [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 9), nên A45 dùng cả 12 rơ-le RLPW.
 - Sau khi MCU khởi động lại, `Mode` trở về 0. PC thấy điều này qua `ModeEcho` và `BootId` (mục 3.2).
 
 Xem [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 5.
@@ -166,17 +167,13 @@ Bo nào không lắp thì tắt cờ `USE_*` trong `System_Register.h` rồi bui
 | 0 | `Null` | | |
 | 1 | `Mode` | firmware luôn trả `0`; Mode đang áp dụng xem `ModeEcho` | |
 | 2–6 | `Plan`, `Block`, `Cabinet`, `Status`, `DisplayIN` | | |
-| 7 | `ADC0_val` | thang ±100 V | `int16` × 0,01 V |
-| 8 | `ADC1_val` | thang ±50 V | `int16` × 0,01 V |
+| 7 | `ADC0_val` | thang ±100 V (A45: ADC_VOL1, RLMUX 2 cây MUX1, dải lớn) | `int16` × 0,01 V |
+| 8 | `ADC1_val` | thang ±50 V (A45: ADC_VOL2, RLMUX 2 cây MUX2, dải nhỏ) | `int16` × 0,01 V |
 | 9 | `ADC2_val` | thang ±24 V | `int16` × 0,01 V |
-| 10 | `ADC3_val` | thang ±12 V (A45: RLMUX 1 / MUX1) | `int16` × 0,01 V |
-| 11 | `ADC4_val` | thang ±7,5 V (A45: RLMUX 1 / MUX2) | `int16` × 0,01 V |
+| 10 | `ADC3_val` | thang ±12 V | `int16` × 0,01 V |
+| 11 | `ADC4_val` | thang ±7,5 V | `int16` × 0,01 V |
 | 12 | `Ohm_val` | điện trở | 2 bit đơn vị + 14 bit giá trị (mục 4) |
-| **13** | **`I_AC`** | dòng AC 1 pha, từ module đo | `int16`, mA |
-| **14** | **`I_DC`** | dòng DC nguồn +27 V, từ module đo | `int16`, mA |
-| **15** | **`U_AC`** | áp AC của pha đang chọn trên RLMUX 2, từ module đo | `int16`, 0,01 V |
-| **16** | **`MeasValid`** | bit 0 `I_AC`, bit 1 `I_DC`, bit 2 `U_AC` hợp lệ (lần đọc module gần nhất thành công) | bit |
-| **17–19** | **`Cnt_I_AC`, `Cnt_I_DC`, `Cnt_U_AC`** | tăng 1 mỗi lần đọc module tương ứng thành công | `uint16`, quay vòng |
+| 13–19 | `Reserved13…Reserved19` | dự phòng, luôn 0 (khối số đo module qua CPU `I_AC`…`Cnt_U_AC` đã bỏ 2026-12-14; giữ chỗ để địa chỉ phía sau không đổi) | |
 | 20 | `DIN` | 10 chân Digital Input, mức raw | bit 0–9 |
 | 21 | `DataI1` | `encoder_count` có xét chiều | `int16` |
 | 22–23 | `DataI2`, `DataI3` | `ENCA_cnt`, `ENCB_cnt` | `uint16` |
@@ -184,31 +181,31 @@ Bo nào không lắp thì tắt cờ `USE_*` trong `System_Register.h` rồi bui
 | 25 | `DataI5` | `SSI Ident` | `uint16` |
 | 26 | `CDN` | dự phòng (không mang độ dài RX) | |
 | 27–49 | `DataR1_0…4`, `DataR2_0…4`, `DataR3_0…7`, `DataR4_0…4` | chuỗi nhận của 4 cổng RS422 (UART4/5/6, USART3), tự xóa sau 3 s không nhận | byte thấp trước |
-| **50** | **`BoardErr`** | 1 = thiết bị không trả lời ở vòng gần nhất (chỉ bo đang gửi theo cờ `USE_*`): bit 0 RLPW; 1–4 RLMatrix 1–4; 5–8 RLMUX 1–4; 9–11 module `I_AC`/`I_DC`/`U_AC` | bit |
+| **50** | **`BoardErr`** | 1 = thiết bị không trả lời ở vòng gần nhất (chỉ bo đang gửi theo cờ `USE_*`): bit 0 RLPW; 1–4 RLMatrix 1–4; 5–8 RLMUX 1–4 | bit |
 | **51** | **`LoopCnt`** | đếm vòng lặp chính (đo chu kỳ vòng lặp) | `uint16`, quay vòng |
 | **52** | **`ModeEcho`** | `Modbus_DO.Mode` CPU đang áp dụng; sau reset = 0 | |
 | **53** | **`BootId`** | số ngẫu nhiên khác 0 lấy từ RNG phần cứng mỗi lần CPU khởi động | `uint16` |
 | 54–63 | — | dự phòng | |
 
-**Hiện trạng module đo:** firmware có `MODULE_PLACEHOLDER = 1`: `I_AC`, `I_DC`, `U_AC` là **giá trị chuẩn gán theo rơ-le nguồn đang đóng**, không phải số đo; `MeasValid` bật và bộ đếm tăng mỗi vòng ([04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 9).
+**Mô-đun đo áp/dòng:** CPU không đọc mô-đun nào. Từ 2026-12-13 các mô-đun nằm trên bus RS485 riêng của PC (mục 7); ngày 2026-12-14 đã bỏ khối DI 13–19 (`I_AC`, `I_DC`, `U_AC`, `MeasValid`, `Cnt_*`), `Module_update()`/`MODULE_PLACEHOLDER` trong firmware và kiểu input `module` của phần mềm PC.
 
-PC dùng các thanh ghi này để: chỉ nhận số đo module khi bộ đếm đã tăng ≥ 2 sau lệnh chọn pha và bit hợp lệ bật; phát hiện CPU reset (`BootId` đổi hoặc `ModeEcho ≠ 1`) → bài ERROR, đầu ra "chưa biết", không tự ghi lại (`Device._check_status`). `BoardErr` chỉ để người xem: PC không xét `BoardErr` (bo con do CPU quản lý, quyết định người dùng 2026-12-06).
+PC dùng khối trạng thái để phát hiện CPU reset (`BootId` đổi hoặc `ModeEcho ≠ 1`) → bài ERROR, đầu ra "chưa biết", không tự ghi lại (`Device._check_status`). `BoardErr` chỉ để người xem: PC không xét `BoardErr` (bo con do CPU quản lý, quyết định người dùng 2026-12-06).
 
 ## 4. Biểu diễn và giải mã (`src/protocol.py`)
 
 `decode_stm32(words, cpu_map)` giải mã cả mảng DI **theo tên thanh ghi**, kèm khối `status` (`BoardErr`, `LoopCnt`, `ModeEcho`, `BootId`).
 
 - **Raw word `0…65535` (`uint16`)**: `encode_int16(value)` / `decode_int16(word)` đổi số nguyên có dấu bù hai (`-32768…32767`). Ví dụ: đọc `ADC` raw `64969` (`0xFDD7`) → `decode_int16` ra `-567` → chia `100` được **`−5,67 V`**.
-- **`DAC_val` (DO 7)**: `V_DAC(PA4) = 1,62 − DAC_val/1000 × 1,55` (`DAC_Out(...)` trong `main.c`).
-  - Firmware kẹp im lặng trong `0–3,3 V`, tương đương mã `−1083…+1045`.
-  - `DAC_val = 0` cho **1,62 V tại PA4**.
-  - Hệ số tầng khuếch đại ra tới chân `XP1` (A45: −1,55 mV/mã) cần đo hiệu chuẩn (`stm32_io.dac`).
+- **`DAC_val` (DO 7)**: số có dấu, đơn vị **0,01 V tại `DAC_OUT`** (từ 2026-12-16): firmware `V_PA4 = 1,65 − DAC_val/100/3`, mạch `DAC_OUT = 3 × (1,65 − V_PA4)`.
+  - Dùng được `−435…+435` (±4,35 V; PA4 chỉ ra 0,2…3,1 V do bộ đệm DAC); firmware kẹp im lặng ngoài khoảng, PC chặn trước (`count_min/max`).
+  - `DAC_val = 0` cho 0 V tại `DAC_OUT` (1,65 V tại PA4).
+  - Hiệu chuẩn bằng `scale`/`offset` của `stm32_io.dac` ([08](08_DIEU_KHIEN_BO_CON.md) mục 7.5).
+- **`ADC0_val`…`ADC4_val` (DI 7–11)**: số có dấu, đơn vị 0,01 V tại chân vào `ADC_VOLn` (hệ số H trong firmware khớp linh kiện, [08](08_DIEU_KHIEN_BO_CON.md) mục 7.4).
 - **`Ohm_val` (DI 12)**:
   - 2 bit cao (`metric = word >> 14`) chọn đơn vị: `0` = $\Omega$ ($\times 1$), `1` = $\text{k}\Omega$ ($\times 1\,000$), `2` = $\text{M}\Omega$ ($\times 1\,000\,000$), `3` = quá thang đo (`overrange`).
   - 14 bit thấp (`amount = (word & 0x3FFF) / 100.0`) là giá trị số.
   - `decode_stm32()` trả về giá trị quy đổi ra $\Omega$; nếu `metric == 3` thì trả về `None` kèm `resistance_quality = 'overrange'` (không trả `0` để tránh nhầm với ngắn mạch $0\,\Omega$).
 - **`DIN` (DI 20)**: giữ nguyên mức logic raw từng bit (`(word >> bit) & 1` cho `bit 0..9`, mạch đầu vào pull-up, kích mức thấp), không tự đảo trong tầng giao thức.
-- **Số đo module (`I_AC`, `I_DC`, `U_AC`)**: input `module` của `stm32_io` ([06 Cấu hình](06_CAU_HINH_PROFILE.md#stm32_io)) đọc `register` với `scale` (mA → A: 0,001; 0,01 V: 0,01), kiểm `valid_bit` trong `MeasValid` và bộ đếm `counter`.
 - **Chuỗi UART (`DataT0..9` phát 20 byte; `DataR1…DataR4` nhận 10/10/16/10 byte)**: **byte thấp đứng trước bên trong mỗi word 16-bit** (khác với thứ tự Big-Endian của khung Modbus trên dây). Ví dụ chuỗi 4 byte `11 22 00 44` được đóng gói thành 2 word `[0x2211, 0x4400]`. Dùng `pack_data_t()` / `unpack_data_r()`. Vì `CDN` không báo độ dài nhận thực tế, `received_length = None`.
 - **Encoder (`DataO1`, `DataO2`)**: hàm `encode_encoder(period_ms, pulses, forward=True)` kiểm tra chu kỳ phải là bội số của `4 ms` trong dải `4…16380 ms` ($\le 250\text{ Hz}$) và trả về 2 word `[0x8000 | (0x4000 nếu forward) | period_ms, pulses]`.
 
@@ -217,7 +214,7 @@ PC dùng các thanh ghi này để: chỉ nhận số đo module khi bộ đếm
 - **Một giao dịch tại một thời điểm**, I/O hoàn toàn bất đồng bộ theo event loop Qt (`QModbusRtuSerialClient` / `QTimer`), không chặn luồng giao diện (GUI thread).
 - **Không retry** đối với cả lệnh ghi lẫn lệnh đọc (`setNumberOfRetries(0)`). Khi xảy ra Timeout hoặc phản hồi sai định dạng (`InvalidResponseError`) → **đóng cổng COM ngay lập tức**, người dùng phải kết nối lại (vì Modbus RTU không có Transaction ID; nếu giữ cổng mở và gửi tiếp, phản hồi trễ của giao dịch cũ có thể bị nhận nhầm cho giao dịch mới). Mã lỗi Modbus exception (`ProtocolError`) được báo riêng.
 - **Xác minh lệnh Ghi**: `FC06` kiểm tra echo đúng địa chỉ + giá trị, `FC16` kiểm tra đúng địa chỉ + số lượng thanh ghi thông qua `reply.rawResult()` (với hàm `validate_write_ack()` trong `src/protocol.py`, vì [Qt `result()` không hợp lệ đối với request ghi](https://doc.qt.io/qt-6/qmodbusreply.html#result)). **ACK chỉ là biên nhận MCU đã nhận khung**, không xác nhận đầu ra vật lý đã đóng/cắt; nếu mất ACK thì trạng thái được coi là **chưa biết**, không tự gửi lại.
-- **Xác minh lệnh Đọc**: chỉ cập nhật mảng đọc sau khi nhận phản hồi `FC03` hợp lệ (khớp Slave ID, địa chỉ bắt đầu `1`, đủ 53 word). Dữ liệu đọc mất hiệu lực khi gặp lỗi, ngắt kết nối, đổi nguồn/Slave ID hoặc quá hạn `READ_STALE_MS = 2000 ms` (chính sách hạn hiển thị phía PC; MCU không có timestamp mẫu nên không chứng minh được tuổi mẫu ADC hay tính nguyên tử giữa các kênh; `LoopCnt` chỉ cho biết vòng lặp đã chạy tiếp).
+- **Xác minh lệnh Đọc**: chỉ cập nhật mảng đọc sau khi nhận phản hồi `FC03` hợp lệ (khớp Slave ID, địa chỉ bắt đầu `1`, đủ 53 word). Dữ liệu đọc mất hiệu lực khi gặp lỗi, ngắt kết nối, đổi nguồn/Slave ID (không còn hạn theo thời gian từ 2026-12-10: bảng giữ lần đọc cuối kèm giờ đọc tới lần đọc sau, theo yêu cầu người dùng; mảng này chỉ để xem, không dùng đánh giá bài. MCU không có timestamp mẫu nên không chứng minh được tuổi mẫu ADC hay tính nguyên tử giữa các kênh; `LoopCnt` chỉ cho biết vòng lặp đã chạy tiếp).
 - **Không tự phát lệnh**: không tự động ghi khi mở COM, đổi nguồn giả lập/thật, kết nối lại hay khởi động lại ứng dụng; không tự ghi cả mảng zero; không gửi lại lệnh phát xung encoder.
 - **Tự đọc định kỳ** (ô "Tự đọc mỗi" của hộp thoại Hai mảng STM32) chỉ dùng `FC03` dạng đọc nền (`request_stm32(background=True)`, [05 Vận hành](05_VAN_HANH_GIAO_DIEN.md) mục 2), bỏ lượt khi đang có giao dịch khác, dừng khi ẩn/ngắt; tuyệt đối không poll bằng cách ghi mảng DO. Chuỗi hàm truyền/nhận trong code: [03 Luồng Modbus](03_LUONG_MODBUS_TRONG_CODE.md).
 - Chẩn đoán và bộ chạy bài dùng chung một kênh trong `Device`: mỗi request mang nhãn sở hữu `owner = 'diag'` hoặc `'bench'`; khi bộ chạy bài đang hoạt động, mọi thao tác đọc/ghi từ màn hình chẩn đoán bị từ chối.
@@ -231,7 +228,7 @@ CRC16/Modbus (`init = 0xFFFF`, `poly = 0xA001`, byte thấp truyền trước). 
 FC03 đọc DI 1–53            : 0B 03 00 01 00 35 D4 B7          → phản hồi 0B 03 6A … (111 byte)
 FC06 ghi Mode=1             : 0B 06 00 01 00 01 19 60          → ACK echo 8 byte
 FC16 ghi Mode=1, Plan=2     : 0B 10 00 01 00 02 04 00 01 00 02 C3 BA   → ACK 0B 10 00 01 00 02 10 A2
-FC06 ghi Power=0x0004       : 0B 06 00 0F 00 04 B8 A0          (index 15; bit 2 = AC 36 V pha C trên A45)
+FC06 ghi Power=0x0004       : 0B 06 00 0F 00 04 B8 A0          (index 15; bit 2 = RL3, nguồn −15 V trên A45)
 FC06 ghi MUX=0x1F03         : 0B 06 00 0B 1F 03 B0 93          (RLMUX 1: MUX1 kênh 3, MUX2 kênh 31 nghỉ)
 FC16 ghi Matrix0..1         : 0B 10 00 15 00 02 04 00 01 00 00 42 84   (RLMatrix 1, RL1)
 Exception ghi ngoài mảng    : 0B 86 02 E3 A3                   (FC06 tới index ≥ 64)
@@ -240,3 +237,21 @@ Exception ghi ngoài mảng    : 0B 86 02 E3 A3                   (FC06 tới in
 Khung `FC03` và `FC06 Power` được kiểm tự động trong `tests/test_virtual_port.py`. Khung trên bus nội bộ USART1 tới bo con: [04 Firmware](04_FIRMWARE_VA_PHAN_CUNG.md) mục 3.
 
 Phần mềm PC luôn để thư viện Qt tự tính và kiểm tra CRC; không dùng các chuỗi byte hard-code để giao tiếp. COM ảo tính CRC bằng `protocol.crc16_modbus`, đã kiểm với vector chuẩn `01 03 00 00 00 01 84 0A`.
+
+## 7. Bus mô-đun đo RS485 của PC
+
+Giá thử có mô-đun đo áp/dòng (A45: 16 mô-đun) dùng **cổng COM thứ hai** của PC, khai báo `meter_bus` trong
+`hardware.py` ([06 Cấu hình](06_CAU_HINH_PROFILE.md#mô-đun-đo-rs485-đọc-trực-tiếp-từ-pc)). Bus này tách khỏi bus
+PC ↔ CPU: CPU không biết gì về các mô-đun.
+
+| Mục | Quy ước |
+|---|---|
+| Đường truyền | Modbus RTU, PC là master; A45: 9600 8N1 (mặc định của mô-đun, không ghi thanh ghi tốc độ) |
+| Đọc số đo | `FC03`, thanh ghi `register` (A45: 14 = `0x000E`), 1 word `int16` × `scale` (A45: 0,01). Ví dụ địa chỉ 21: `15 03 00 0E 00 01 E6 DD` |
+| Thời gian | Đọc sau `di_update_ms + settle_ms` kể từ ACK ghi cuối tới CPU (mô-đun đáp ứng < 200 ms). Mặc định đọc `rounds` lần (A45: 3), lấy trung bình; bước có `meter.window_ms` thì đọc liên tục trong khoảng đó và lấy `max`/`min`/`mean` |
+| Lỗi | Không trả lời trong `timeout_ms`, phản hồi sai hoặc exception → bài **ERROR**, thông báo nêu tín hiệu và địa chỉ; như bus CPU, timeout làm **đóng COM đo** (không có Transaction ID), không tự gửi lại |
+| Đặt địa chỉ | Ngoài phần mềm này: `FC06` thanh ghi 4 rồi tắt/bật nguồn mô-đun; bảng địa chỉ A45 ở [09](09_PHAN_BO_DAU_DAY_A45.md) |
+| An toàn | PC chỉ **đọc** mô-đun, không bao giờ ghi. Bước chỉ đọc mô-đun vẫn đọc `FC03` CPU một lần để kiểm `BootId`/`ModeEcho` (mục 3.2) |
+
+Mô phỏng: COM ảo thứ hai tới `MeterRtuBus` (`src/simulator.py`), trả lời đúng khung RTU theo trạng thái kích thích
+của CPU giả lập; địa chỉ lạ hoặc mô-đun bị "rút" (`silent`) thì im lặng.

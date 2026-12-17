@@ -8,6 +8,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from main import ApplicationFlow
+from src.common.config import APP_TITLE
 from src.common.styles import apply_theme
 from tests.test_bench import alternative_profile
 
@@ -84,7 +85,7 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(window.pages.currentIndex(), index)
             self.assertEqual(window.navigation.checkedId(), index)
             self.assertEqual(sum(b.isChecked() for b, _ in window.nav_buttons), 1)
-            self.assertEqual(window.page_heading.text(), window.page_titles[index][0])
+            self.assertEqual(window.app_title.text(), APP_TITLE)  # Một dòng cố định, không đổi theo trang.
             self.assertFalse(window.pages.cover.isVisible())
         window.navigation.button(0).click()
         self.assertIs(window.pages.widget(0), original)
@@ -109,7 +110,7 @@ class NavigationTests(unittest.TestCase):
         window.close()
         QTest.qWait(50)
         self.assertFalse(window.isVisible())
-        self.assertFalse(window.backend.monitor_enabled)
+        self.assertTrue(window.backend.closed)
         self.assertEqual(window.pages.transition.state(), QAbstractAnimation.Stopped)
 
     def test_transition_deadline_clears_cover_when_animation_clock_stalls(self):

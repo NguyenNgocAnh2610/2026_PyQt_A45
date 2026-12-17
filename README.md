@@ -5,8 +5,8 @@ dùng chung cho nhiều giá thử; mỗi giá thử là một thư mục `bench
 (phần cứng) + **`tests.yaml`** (bài đo, dung sai, thời gian chờ) + `mock.yaml` (mô phỏng). Cấu hình đầu tiên là
 **A45 / khối 1101K-10** (24 tham số). PC là Modbus RTU Master điều khiển một
 STM32 **CPUv1.1** (Slave 11, firmware bản đồ thanh ghi gom nhóm 2026-11-25 trong
-`D:\01_Projects\2026_DT_Chinh\PM_STM32`); CPU điều khiển tiếp 1 RLPW, 4 RLMatrix, 4 RLMUX và
-đọc các module đo dòng/áp. Bộ chạy bài chạy trên COM ảo (STM32 giả lập, khung Modbus RTU
+`D:\01_Projects\2026_DT_Chinh\PM_STM32`); CPU điều khiển tiếp các bo RLPW, RLMatrix, RLMUX
+(A45: 1 + 2 + 2); áp/dòng nguồn A45 do PC đọc trực tiếp từ 16 mô-đun RS485 trên cổng COM thứ hai. Bộ chạy bài chạy trên COM ảo (STM32 giả lập, khung Modbus RTU
 thật) và trên COM thật (cần người vận hành xác nhận trước mỗi lượt). Yêu cầu phần mềm và
 bản đồ thanh ghi: [Yeu cau gia thu.md](Yeu%20cau%20gia%20thu.md).
 
@@ -53,24 +53,23 @@ Nếu shell không activate được, dùng `conda run -n qt_env python ...`.
   CPU cũ (Power ở index 12, Matrix ở 18–19) không dùng được với phần mềm này.
 
 ### Chạy trên mạch thật
-- **Tự kiểm tra giá thử** chỉ còn **D01 – Truyền thông** (ghi Mode/trạng thái an toàn có ACK
-  rồi đọc FC03). Chạy được ngay khi "Sẵn sàng · COM THẬT", sau hộp thoại xác nhận.
+- **Tự kiểm tra giá thử**: **D01 – Truyền thông CPU** (ghi Mode/trạng thái an toàn có ACK
+  rồi đọc FC03) và **D02 – Mô-đun đo RS485** (đọc một lần cả 16 mô-đun). Cần chọn **COM đo** khi
+  kết nối nếu bài dùng mô-đun đo. Chạy sau hộp thoại xác nhận.
 - **Bài đo** chạy khi mọi ánh xạ bài dùng là `verified` trong `hardware.py` (A45: đã đánh dấu
   hết) và người vận hành xác nhận hộp thoại "Chạy trên MẠCH THẬT". Thời gian chờ trên mạch thật
   không bị chia hệ số mô phỏng. Chi tiết: [05 Vận hành mục 3](docs/05_VAN_HANH_GIAO_DIEN.md).
 - Khi đọc số đo, phần mềm kiểm khối trạng thái của CPU: `BootId` đổi (CPU reset), `ModeEcho` ≠ 1,
-  module đo không cập nhật/không hợp lệ → **ERROR**, dừng lượt,
+  mô-đun đo không trả lời/sai khung → **ERROR**, dừng lượt,
   không tự ghi lại. PC chỉ làm việc với CPU: không xét `BoardErr` (bo con), chạy được khi chưa cắm bo con.
 
 ### Nguồn giữ qua các bài
-- P01 bật AC 22 V (3 pha) và P02 bật +27 V, ±15 V; các nguồn này **giữ nguyên** qua P03–P24
-  (giữa các bài chỉ nhả tín hiệu matrix/MUX/DAC). ±12 V, ±5 V luôn cấp, không qua rơ-le.
+- P01 bật AC 22 V (3 pha) và P02 bật +15, +27, −15, −10,24, +5 V; các nguồn này **giữ nguyên** qua P03–P24
+  (giữa các bài chỉ nhả tín hiệu matrix/MUX/DAC/xung).
 - P03–P24 chỉ chạy khi nguồn đang giữ; chạy riêng một bài mà chưa có nguồn → BLOCKED
   "chạy P01, P02 trước".
 - Nguồn bị **ngắt** khi: hết lượt tự động, bấm Dừng, P01/P02 FAIL, bấm **⏻ Ngắt nguồn**, ngắt
   kết nối hoặc đóng ứng dụng. Tạm dừng vẫn giữ nguồn.
-- Dòng "Nguồn · lệnh CPU đã nhận" trên màn hình chính cho biết trạng thái rơ-le nguồn theo ACK
-  (không phải số đo).
 
 ### Chạy bài
 1. Nhập serial khối (không cần với tự kiểm tra), chọn chế độ: **Tự kiểm tra giá thử**,
@@ -93,22 +92,29 @@ cho **24/24 PASS mô phỏng** (dữ liệu demo của `mock.yaml`, không phả
 
 **Nhập tay**: số đo bằng thiết bị ngoài (ví dụ tần số 3 pha ở P01, đo bằng oxilo)
 hiện hộp thoại khi tới bước đó; đầu ra vẫn giữ nguyên trong lúc đo. Để trống hoặc
-bấm "Bỏ qua" thì ghi giá trị chuẩn, kết quả ghi rõ "mặc định, chưa đo". P01/P02
+bấm "Bỏ qua" thì ghi giá trị chuẩn (file phiên đánh dấu giá trị mặc định). P01/P02
 (nguồn) FAIL thì dừng cả lượt.
 
 ### Màn hình
 - Vùng trạng thái/số đo dựng từ danh mục tín hiệu, lọc theo nhóm/bài. Lọc hay chọn
   bài để xem không đổi bài đang chạy; **Theo dõi bài chạy** để quay lại.
-- Mỗi ô **giữ giá trị gần nhất** sau khi bài xong (mô phỏng và thật), kèm chip kết
-  quả và "bài/bước · giờ".
-  - Số đo: PASS / FAIL / Chưa đánh giá.
-  - Giá trị yêu cầu: chip **ACK**, nghĩa là MCU đã nhận lệnh, chưa xác nhận đầu ra.
-  - Giá trị trực tiếp hiện màu xanh lam với nhãn "Hiện thời"; giá trị đã lưu không bao giờ được ghi là hiện thời.
+- Mỗi ô chỉ hiện thông tin cơ bản: chưa đo → tên và "Chuẩn X ± Y"; đo xong → giá trị, chip
+  PASS/FAIL và chuẩn đã dùng ([05](docs/05_VAN_HANH_GIAO_DIEN.md) mục 2).
   - Giá trị lưu được thay khi tín hiệu được đo lại, và xóa khi bấm **Phiên mới**.
-- "Quan sát tín hiệu": đồ thị Analog/PWM là **dữ liệu demo** (luôn ghi MÔ PHỎNG),
-  không dùng để đánh giá; nút Tạm dừng chỉ dừng nguồn demo của đồ thị.
 - **Cài đặt**: kịch bản lỗi mô phỏng và tốc độ thời gian ×1/×10/×60 (chỉ rút ngắn thời gian chờ trong mô phỏng).
-- Tổng quan, Lịch sử, In / Xuất file hiện là trang chờ; chưa có camera.
+- **⚡ Kiểm tra kênh** (trước khi lắp khối): đặt từng đầu ra theo tên tín hiệu (rơ-le Bật/Tắt; chân matrix Hở/mức có
+  sẵn/DAC) và giữ nguyên để đo tại giắc; đọc từng kênh ADC/mô-đun (một lần hoặc ~1 s), xem mã thô và gợi ý
+  `scale`/`offset` cho kênh ADC và DAC (hai thẻ hiệu chuẩn). Vào/ra trang đều ghi trạng thái an toàn toàn bộ
+  ([05](docs/05_VAN_HANH_GIAO_DIEN.md) mục 5).
+- **Dừng ở mỗi bước** (cạnh nút Bắt đầu, chỉ ở chế độ Kiểm tra bằng tay): sau mỗi bước đã đo và đánh giá, đầu ra giữ nguyên; thanh từng bước ngay dưới
+  hàng nút có Đo lại / Bước tiếp ([05](docs/05_VAN_HANH_GIAO_DIEN.md) mục 6).
+- Ô **Sẵn sàng** sáng xanh sau khi tự kiểm tra PASS. Khung **Quan sát tín hiệu**: Analog = AC ba pha (chọn 36/22 V) hiện
+  khi P01 PASS và nguồn còn giữ, PWM = xung 10 kHz 50 % hiện khi tự kiểm tra PASS, dạng sóng trôi theo thời gian; chưa đạt thì đường 0 V
+  ([05](docs/05_VAN_HANH_GIAO_DIEN.md) mục 8).
+- Màn hình không hiện chữ giữ chỗ ("chưa đo", "demo"…); danh sách ở [05](docs/05_VAN_HANH_GIAO_DIEN.md) mục 7.
+- **Tổng quan**, **Lịch sử** (lọc, chi tiết, xuất biên bản) và **In / Xuất file** (xem trước, in PDF). Nút **Lưu lại kết
+  quả** tạo biên bản Excel + PDF theo mẫu A4 `Saves/Blt_inf_A4.xlsx` ([05](docs/05_VAN_HANH_GIAO_DIEN.md) mục 9). Chưa
+  có camera.
 - Thông báo lỗi dùng hộp thoại không chặn, không lặp theo mỗi chu kỳ cập nhật.
 
 ### Lưu phiên

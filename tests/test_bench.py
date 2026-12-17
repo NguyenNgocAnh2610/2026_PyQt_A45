@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from PySide6.QtQuickWidgets import QQuickWidget
@@ -120,13 +120,14 @@ class ProfileTests(unittest.TestCase):
         # Open points from the 2026-11-18 questionnaire were settled by the user
         # (temporary values are marked in each check's "basis").
         self.assertEqual({t['id'] for t in p.tests if specification_issues(t)}, set())
-        self.assertEqual(sum(s['wait_ms'] for s in p.tests[0]['steps'][:2]), 120000)  # 36 V for 2 minutes.
+        self.assertEqual(p.tests[0]['steps'][2]['wait_ms'], 110000)  # 36 V held ≈ 2 minutes in all.
         self.assertEqual(p.tests[15]['steps'][0]['checks'][0]['signal'], 'xp1_26')
         self.assertEqual([t['number'] for t in p.tests], list(range(1, 25)))
         self.assertTrue(p.target['source_file'])
         # Units, step IDs and defaults are filled in by the loader.
-        self.assertEqual(p.tests[0]['steps'][2]['checks'][0]['unit'], 'V')
-        self.assertEqual([s['id'] for s in p.tests[0]['steps']], ['S01', 'S02', 'S03'])
+        self.assertEqual(p.tests[0]['steps'][3]['checks'][0]['unit'], 'V')
+        self.assertEqual(p.tests[0]['steps'][0]['checks'][0]['unit'], 'A')
+        self.assertEqual([s['id'] for s in p.tests[0]['steps']], ['S01', 'S02', 'S03', 'S04'])
         self.assertEqual((p.tests[3]['cleanup'], p.tests[3]['steps'][0]['wait_ms']), ('safe_state', 250))
 
     def test_invalid_reference_duplicate_cycle_unit_and_hardware_are_rejected(self):

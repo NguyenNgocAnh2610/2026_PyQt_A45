@@ -1,5 +1,4 @@
 """Single source of truth and asynchronous, profile-driven test runner."""
-from collections import deque
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -11,24 +10,25 @@ from PySide6.QtCore import QObject, QTimer, Signal, QStandardPaths, QCoreApplica
 from pathlib import Path
 
 from src.common.models import SignalModel
-from src.common.monitor import DEFAULT_MONITOR_CHANNELS, demo_monitor_samples
 from src.common.profiles import (load_profile, specification_issues, stm32_unsupported, stm32_unverified,
                                  validate_profile)
 from src.common.testing import (Mode, Sample, OPERATION_TIMEOUT_MS, SCENARIOS,
                                 READY_SIMULATION, READY_REAL, READY_STATES)
+from src.common.config import SERIAL_BAUDRATES
 from src.common.serial import SerialSettings
-from src.common.stm32 import Stm32RegisterBanks, READ_STALE_MS
+from src.common.stm32 import Stm32RegisterBanks
 from src.protocol import stm32_write_words, decode_stm32, register_words
 from src.device import Device
-from src.storage import SessionStore
+from src.storage import SessionStore, delete_session_file, write_session
 
 
 def evaluate(check, sample, now, stale_ms):
     """Pure verdict calculation, independent of protocol and Widgets.
 
-    ``quality == "default"``: the operator left a manual entry empty and the
-    nominal value was recorded instead; it is judged like a value but the
-    caller labels it "mặc định, chưa đo". ``absolute`` compares |value|.
+    ``quality == "default"``: the nominal value was recorded instead of a
+    measurement (manual entry left empty or never asked, meter not fitted); it
+    is judged like a value, the caller marks the session "chưa đo".
+    ``absolute`` compares |value|.
     """
     if sample is None or sample.quality not in ("valid", "default") or (now - sample.timestamp) * 1000 > stale_ms:
         return "ERROR", "Mẫu thiếu, lỗi hoặc hết hạn"
@@ -39,6 +39,9 @@ def evaluate(check, sample, now, stale_ms):
     lower, upper = nominal - tolerance, nominal + tolerance
     inside = lower <= value <= upper or math.isclose(value, lower, rel_tol=0, abs_tol=1e-10) or math.isclose(value, upper, rel_tol=0, abs_tol=1e-10)
     return ("PASS", "Trong giới hạn") if inside else ("FAIL", "Ngoài giới hạn")
+
+
+CHECK_POLL_S = 1.0  # Channel check page: period of the continuous read.
 
 
 def utc_now():
@@ -66,7 +69,13 @@ class Backend(QObject):
         self.store.changed.connect(self._save_changed)
         self.store.idle.connect(self._store_idle)
         self.store.recovered.connect(self._recovery_finished)
-        self.signal_model = SignalModel(self.profile.signals, self, self.profile.system.get('status_signals', {}).values())
+        # Signals the hardware cannot provide (status 'unsupported') get no card.
+        io = self.device.io_map
+        unsupported = {sid for table in (io.inputs, io.outputs) for sid, entry in table.items()
+                       if entry.get('status') == 'unsupported'}
+        pinned = [sid for sid in self.profile.system.get('status_signals', {}).values() if sid not in unsupported]
+        self.signal_model = SignalModel(self.profile.signals, self, pinned)
+        self.signal_model.hidden = unsupported
         self.definitions = {s["id"]: s for s in self.profile.signals}
         self.samples = {}
         # Last evaluated value per measured signal, kept for display after the
@@ -100,6 +109,22 @@ class Backend(QObject):
         # Pending operator entry (e.g. frequency read on an oscilloscope).
         self.manual_request = None
         self._manual_frozen = (0.0, {})  # (capture time, bench samples) of the waiting step.
+        # Channel check page (check_*): outputs set by name, one input read at a time.
+        self.check_active = False
+        self.check_op = None  # Action in flight: check_start/check_set/check_read/check_safe/check_end.
+        self.check_poll = None  # Input read about every CHECK_POLL_S.
+        self._check_next = 0.0
+        self.check_deadline = 0.0
+        self.check_reading = None  # Last read: {sid, value, raw, simulation, clock}.
+        self.check_writes = []  # DO writes of the last completed action.
+        self.check_message = ''
+        self._check_read_sid = None
+        self._check_then = None
+        # Step mode: hold after every judged step (operator option; step_run =
+        # the option of the current run).
+        self.step_mode = False
+        self.step_run = False
+        self.last_measure_raw = {}  # Raw words of the last runner measurement.
         self.device.bench_completed.connect(self._bench_completed)
         self.device.stm32_snapshot.connect(self._stm32_snapshot)
         self.serial_detail = ''
@@ -108,6 +133,15 @@ class Backend(QObject):
         self.device.virtual_connection.status_changed.connect(self._virtual_status)
         for link, simulation in ((self.device.serial_connection, False), (self.device.virtual_connection, True)):
             link.frame_logged.connect(lambda direction, raw, sim=simulation: self._frame_logged(sim, direction, raw))
+        # PC's own RS485 meter bus (hardware.meter_bus): second COM port.
+        self.meter_port = None
+        self.meter_baudrate = None  # Baud actually used to open the meter COM port.
+        self.meter_state = 'disconnected'
+        self.meter_detail = ''
+        self.meter_frames = {}  # Last TX/RX on the meter bus (real or virtual).
+        self.device.meter_connection.status_changed.connect(self._meter_status)
+        for link in (self.device.meter_connection, self.device.meter_virtual_connection):
+            link.frame_logged.connect(self._meter_frame_logged)
         self.mode = Mode.AUTO
         self.selected_id = self.profile.tests[0]["id"]
         self.serial_number = ""
@@ -124,7 +158,7 @@ class Backend(QObject):
         self.deadline = 0.0
         self.wait_until = 0.0
         self.capture_after = 0.0
-        self.message = "MÔ PHỎNG · Chưa có kết nối phần cứng thật"
+        self.message = "Chưa kết nối giá thử"
         self.stopping = False
         self.shutdown_requested = False
         self.closed = False
@@ -134,31 +168,30 @@ class Backend(QObject):
         self._tick_timer.start()
         self.recovered = []
         self.store.scan()
-        self.monitor_channels = deepcopy(self.profile.system.get('monitor_channels', DEFAULT_MONITOR_CHANNELS))
-        self.monitor_samples = {}
-        self._monitor_origin = time.monotonic()
-        self._monitor_timer = QTimer(self)
-        self._monitor_timer.setInterval(100)
-        self._monitor_timer.timeout.connect(self._sample_monitor)
-        self.set_monitor_simulation(True)
+        # "Quan sát tín hiệu": waveforms the bench drives (hardware.py monitors),
+        # drawn from their declaration once the test that switches them on
+        # PASSed (``after``); never a measurement.
+        self.monitor_channels = deepcopy(self.profile.system.get('monitor_channels', []))
+        # Last self-test session (Mode SELF) PASSed on this connection: the
+        # "ready" status card lights up and 'self_test' monitors are shown.
+        self.self_test_passed = False
 
-    @property
-    def monitor_enabled(self):
-        return self._monitor_timer.isActive()
+    def monitor_active(self, channel):
+        """True when the waveform of ``channel`` is present on the bench: its
+        ``after`` test PASSed and still holds its supplies, or 'self_test' and
+        the last self-test PASSed (cleared on disconnect)."""
+        after = channel.get('after')
+        if after == 'self_test':
+            return self.self_test_passed and self.link_open
+        return after in self.power_established
 
-    def set_monitor_simulation(self, enabled):
-        if enabled and not self.closed and not self.shutdown_requested and self.monitor_channels:
-            self._monitor_timer.start()
-            self._sample_monitor()
-        else:
-            self._monitor_timer.stop()
-            self.monitor_samples = {sid: replace(sample, quality='stale')
-                                    for sid, sample in self.monitor_samples.items()}
-            self.monitor_changed.emit()
-
-    def _sample_monitor(self):
-        now = time.monotonic()
-        self.monitor_samples = demo_monitor_samples(self.monitor_channels, now - self._monitor_origin, now)
+    def _set_self_test(self, passed):
+        self.self_test_passed = passed
+        ready = self.profile.system.get('status_signals', {}).get('ready')
+        overrides = {ready: 1} if passed and ready and ready not in self.signal_model.hidden else {}
+        if overrides != self.signal_model.overrides:
+            self.signal_model.overrides = overrides
+            self.signal_model.refresh(self.samples)
         self.monitor_changed.emit()
 
     def _recovery_finished(self, ids):
@@ -207,16 +240,43 @@ class Backend(QObject):
         Self-tests only write the safe state and are always allowed. Other
         tests need every mapping they use 'verified' in hardware.py.
         """
-        if self.mode == Mode.SELF:
-            return []
         tests = tests if tests is not None else self._selected_tests()
         blockers = []
+        if self.uses_meters(tests) and self.meter_state != 'open':
+            blockers.append('Chưa mở COM mô-đun đo RS485 (bài có số đo từ mô-đun)')
+        if self.mode == Mode.SELF:
+            return blockers
         for test in tests:
             pending = stm32_unverified(self.profile, test)
             if pending:
                 blockers.append(f"{test['id']}: ánh xạ chưa đo kiểm ({', '.join(pending[:6])}"
                                 + (f" … +{len(pending) - 6}" if len(pending) > 6 else "") + ")")
         return blockers
+
+    @property
+    def has_meter_bus(self):
+        return bool(self.profile.hardware.get('meter_bus'))
+
+    def uses_meters(self, tests):
+        """True when a test reads a fitted meter of the PC's RS485 bus
+        (meters declared ``installed=False`` are never read)."""
+        io = self.device.io_map
+        return any(io.inputs.get(c['signal'], {}).get('kind') in ('meter', 'meter_link')
+                   and not io.meter_absent(c['signal'])
+                   for test in tests for step in test['steps'] for c in step['checks'])
+
+    def _meter_status(self, state, detail):
+        self.meter_state = state
+        port = self.meter_port or ''
+        self.meter_detail = {'open': f'COM mô-đun đo {port} đã mở', 'connecting': f'Đang mở {port}…',
+                             'error': f'COM mô-đun đo lỗi: {detail}'}.get(state, 'COM mô-đun đo chưa mở')
+        self.changed.emit()
+
+    def _meter_frame_logged(self, direction, raw):
+        if direction == 'TX':
+            self.meter_frames['pending'] = bytes(raw)
+        else:
+            self.meter_frames.update(TX=self.meter_frames.pop('pending', b''), RX=bytes(raw))
 
     def _selected_tests(self):
         return [t for t in self.tests if self.mode != Mode.MANUAL or t["id"] == self.selected_id]
@@ -292,9 +352,303 @@ class Backend(QObject):
         self.changed.emit()
         return True
 
+    # ---- Channel check page (Kiểm tra kênh) -----------------------------------
+    # The operator sets outputs by signal name and reads one input at a time,
+    # through the runner's own Device sequences (bench_prepare / bench_apply /
+    # bench_measure / bench_finish): same break-before-make phases, selectors,
+    # DAC MUX idle, interlocks, MUX range and BootId/ModeEcho checks. It starts
+    # from the full safe state (Mode=1, supplies off) and ends with it again
+    # (button, leaving the page, disconnect, closing the app). Outputs stay as
+    # set until changed: nothing is switched back automatically between actions.
+
+    @property
+    def can_check_start(self):
+        return (not self.busy and not self.closed and not self.shutdown_requested and not self.check_active
+                and self.connection in READY_STATES and self.bench_token is None and not self.stm32_pending)
+
+    @property
+    def check_ready(self):
+        """An output change or a read may be sent now."""
+        return (self.check_active and self.check_op is None and self.bench_token is None
+                and not self.closed and not self.stm32_pending)
+
+    def check_outputs(self):
+        """Output descriptors for the page: bit outputs (on/off) and pins
+        (open / each ready-made level / DAC range). Unsupported ones carry
+        ``reason`` and cannot be set."""
+        io = self.device.io_map
+        rows = []
+        for sid, entry in io.outputs.items():
+            definition = self.definitions.get(sid, {})
+            row = dict(id=sid, label=definition.get('label', sid), group=definition.get('group', ''),
+                       unit=definition.get('unit', ''), kind=entry.get('kind'), status=entry.get('status'),
+                       reason=entry.get('reason', ''))
+            if entry.get('kind') == 'bit':
+                row.update(on=entry['on_value'], register=entry['register'], bits=io.bits(entry))
+            elif entry.get('kind') == 'pin':
+                row['levels'] = [dict(value=level['value'], source=level['source'],
+                                      label=io.sources.get(level['source'], {}).get('label', level['source']),
+                                      enable=level.get('enable'))
+                                 for level in entry['levels']]
+                row['dac'] = ((io.dac['min'], io.dac['max']) if entry.get('dac') is not None and io.dac else None)
+            rows.append(row)
+        return rows
+
+    def check_inputs(self):
+        """Readable input descriptors: CPU ADC channels and RS485 meters."""
+        io = self.device.io_map
+        rows = []
+        for sid, entry in io.inputs.items():
+            if entry.get('kind') not in ('adc', 'meter') or entry.get('status') == 'unsupported':
+                continue
+            definition = self.definitions.get(sid, {})
+            row = dict(id=sid, label=definition.get('label', sid), group=definition.get('group', ''),
+                       unit=definition.get('unit', ''), kind=entry['kind'], status=entry['status'],
+                       scale=entry['scale'], offset=entry.get('offset', 0), signed=entry.get('signed', True))
+            if entry['kind'] == 'adc':
+                register = io.mux_register_of(entry) if entry.get('mux') is not None else None
+                row.update(register=entry['register'], mux_register=register, mux=entry.get('mux'),
+                           mux_bank=entry.get('mux_bank', 0),
+                           mux_word=io.mux_word(entry) if register else None)
+            else:
+                row.update(address=entry['address'], register=entry['register'],
+                           installed=entry.get('installed', True))
+            rows.append(row)
+        return rows
+
+    def check_state(self):
+        """{output: value} the CPU ACKed (open pins/outputs off are absent),
+        or None when the DO state is unknown."""
+        io = self.device.io_map
+        image = self.device.bench_image
+        if not io.image_known(image):
+            return None
+        return io.inverse(image)
+
+    def check_words(self):
+        """[(register, address, word | None)] of the DO words the page drives."""
+        io = self.device.io_map
+        names = {'Mode', *io.mux_registers}
+        if io.dac:
+            names.add(io.dac['register'])
+        for entry in io.outputs.values():
+            names.update(register for register, _ in io.points(entry))
+        rows = [(name, io.address(name)) for name in names if name in self.cpu_map.write_names]
+        image = self.device.bench_image
+        return [(name, address, image.get(address)) for name, address in sorted(rows, key=lambda r: r[1])]
+
+    def check_start(self, confirm_real=False):
+        """Enter the check mode: FC03 then the FULL safe state (Mode=1 first,
+        every relay open; held supplies are switched off)."""
+        if not self.can_check_start:
+            self.check_message = ('Chưa vào được Kiểm tra kênh: cần kết nối "Sẵn sàng", không có lượt kiểm tra '
+                                  'đang chạy/tạm dừng và không có giao dịch STM32 đang chờ.')
+            self.changed.emit()
+            return False
+        if self.connection == READY_REAL and not confirm_real:
+            self.check_message = 'Cần người vận hành xác nhận trước khi điều khiển đầu ra trên mạch thật.'
+            self.changed.emit()
+            return False
+        self.check_active = True
+        self.check_poll = None
+        self.check_reading = None
+        self.check_writes = []
+        self.power_established.clear()  # The safe state below switches every supply off.
+        ok = self._check_issue('check_start', lambda token: self.device.bench_prepare(
+            token, [], self.run_simulation, keep_hold=False, operation='check_start'),
+            'Đang đọc CPU và ghi trạng thái an toàn toàn bộ (Mode=1, mọi rơ-le nhả)…')
+        if not ok:
+            self.check_active = False
+        else:
+            self.message = 'KIỂM TRA KÊNH · ' + ('COM THẬT' if not self.run_simulation else 'MÔ PHỎNG')
+        self.changed.emit()
+        return ok
+
+    def check_set(self, sid, value):
+        """Set one output; ``None`` opens it (pin open / relay off). A level
+        whose source needs an ``enable`` output switches that output on first
+        (same write). Interlocks, DAC range and selectors are enforced by
+        ``Stm32IoMap.apply``/``phases``: a refused change sends nothing."""
+        io = self.device.io_map
+        if not self.check_ready:
+            self.check_message = 'Chờ thao tác trước xong (hoặc vào chế độ kiểm tra kênh trước).'
+            self.changed.emit()
+            return False
+        entry = io.outputs.get(sid)
+        if entry is None or entry.get('status') == 'unsupported':
+            self.check_message = f'{sid}: ' + (entry or {}).get('reason', 'không có ánh xạ đầu ra.')
+            self.changed.emit()
+            return False
+        actions = []
+        if value is not None and entry['kind'] == 'pin':
+            level = next((p for p in entry['levels'] if math.isclose(p['value'], value, abs_tol=1e-9)), None)
+            need = level.get('enable') if level else None
+            if need and not io.output_on(self.device.bench_image, need):
+                actions.append({'signal': need, 'value': io.outputs[need]['on_value']})
+        actions.append({'signal': sid, 'value': value})
+        if self.connection == READY_REAL:
+            pending = io.verification(actions=actions)
+            if pending:
+                self.check_message = ('Trên mạch thật chỉ điều khiển ánh xạ đã "verified": '
+                                      + ', '.join(pending) + '.')
+                self.changed.emit()
+                return False
+        label = self.definitions.get(sid, {}).get('label', sid)
+        shown = 'Hở / TẮT' if value is None else f'{value:g}'
+        extra = f' (bật {actions[0]["signal"]} trước)' if len(actions) > 1 else ''
+        return self._check_issue('check_set', lambda token: self.device.bench_apply(
+            token, actions, self.run_simulation, operation='check_set'), f'Đang ghi {label} = {shown}{extra}…')
+
+    def check_read(self, sid):
+        """Read one input once: an ADC channel (its MUX selected, the others
+        idle, then FC03) or one RS485 meter (also when declared
+        ``installed=False``). The result keeps the raw word."""
+        io = self.device.io_map
+        if not self.check_ready:
+            self.check_message = 'Chờ thao tác trước xong (hoặc vào chế độ kiểm tra kênh trước).'
+            self.changed.emit()
+            return False
+        entry = io.inputs.get(sid) or {}
+        kind = entry.get('kind')
+        reason = None
+        if kind not in ('adc', 'meter') or entry.get('status') == 'unsupported':
+            reason = f'{sid}: không phải kênh ADC/mô-đun đo đọc được.'
+        elif kind == 'adc' and not io.image_known(self.device.bench_image):
+            reason = 'Trạng thái DO chưa xác định: bấm "Về an toàn" trước khi đọc kênh ADC.'
+        elif kind == 'meter' and not self.run_simulation and self.meter_state != 'open':
+            reason = 'Chưa mở COM mô-đun đo RS485 (chọn "COM đo" trên thanh kết nối).'
+        elif self.connection == READY_REAL and io.verification(signals=[sid]):
+            reason = 'Trên mạch thật chỉ đọc kênh đã "verified": ' + ', '.join(io.verification(signals=[sid])) + '.'
+        if reason:
+            self.check_message = reason
+            self.changed.emit()
+            return False
+        self._check_read_sid = sid
+        label = self.definitions.get(sid, {}).get('label', sid)
+        return self._check_issue('check_read', lambda token: self.device.bench_measure(
+            token, [sid], self.run_simulation, {'rounds': 1}, operation='check_read'), f'Đang đọc {label}…')
+
+    def check_set_poll(self, sid):
+        """Read ``sid`` about every CHECK_POLL_S seconds (None = stop)."""
+        self.check_poll = sid if self.check_active else None
+        self._check_next = 0.0
+        self.changed.emit()
+
+    def check_safe(self):
+        """FULL safe state now (every relay open, DAC 0, MUX idle, supplies
+        off). Allowed while another action is in flight: it replaces it (a
+        transaction already on the wire completes first)."""
+        if not self.check_active or self.closed:
+            return False
+        self.check_poll = None
+        return self._check_issue('check_safe', lambda token: self.device.bench_finish(
+            token, [], self.run_simulation, full=True, operation='check_safe'),
+            'Đang ghi trạng thái an toàn toàn bộ…')
+
+    def check_end(self, then=None):
+        """Leave the check mode with the FULL safe state written (when the
+        link is open); ``then`` runs afterwards (ok or not)."""
+        if not self.check_active:
+            if then is not None:
+                then()
+            return True
+        self.check_poll = None
+        self._check_then = then
+        if self.link_open and not self.closed and self._check_issue(
+                'check_end', lambda token: self.device.bench_finish(
+                    token, [], self.run_simulation, full=True, operation='check_end'),
+                'Kết thúc kiểm tra kênh: ghi trạng thái an toàn toàn bộ…'):
+            return True
+        self.device.cancel_bench()
+        self.bench_token = None
+        self.check_op = None
+        if self.device.bench_written:
+            self.check_message = ('Kết thúc kiểm tra kênh mà không ghi được trạng thái an toàn: trạng thái đầu ra '
+                                  'chưa biết; ngắt nguồn bằng tay nếu cần.')
+        self._check_finished()
+        return True
+
+    def _check_issue(self, operation, call, text):
+        token = str(uuid.uuid4())
+        self.bench_token = token
+        try:
+            budget = call(token)
+        except ValueError as error:
+            self.bench_token = None
+            self.check_message = f'Không gửi: {error}'
+            self.changed.emit()
+            return False
+        self.check_op = operation
+        self.check_deadline = time.monotonic() + OPERATION_TIMEOUT_MS / 1000 + budget
+        self.check_message = text
+        self.changed.emit()
+        return True
+
+    def _check_completed(self, operation, result, error):
+        self.check_op = None
+        if operation == 'check_end':
+            self.power_established.clear()
+            self.check_message = (f'Kết thúc kiểm tra kênh nhưng không ghi được trạng thái an toàn: {error} · '
+                                  'Trạng thái đầu ra chưa biết; ngắt nguồn bằng tay nếu cần.' if error else
+                                  'Đã kết thúc kiểm tra kênh: CPU đã nhận trạng thái an toàn toàn bộ (ACK).')
+            self._check_finished()
+            return
+        if error:
+            self.check_poll = None
+            self.power_established.clear()
+            self.check_message = (f'Lỗi: {error} · Không tự gửi lại. Trạng thái đầu ra có thể chưa biết: bấm '
+                                  '"Về an toàn" (hoặc ngắt nguồn bằng tay).')
+            self.changed.emit()
+            return
+        self.check_writes = list(result['writes'])
+        clock = datetime.now().strftime('%H:%M:%S')
+        if operation == 'check_read':
+            sid = self._check_read_sid
+            raw = result['raw'].get(sid)
+            self.check_reading = dict(sid=sid, value=result['values'].get(sid), raw=raw,
+                                      simulation=result['simulation'], clock=clock)
+            self.check_message = f'Đã đọc lúc {clock}.'
+            if self.check_poll == sid:
+                self._check_next = time.monotonic() + CHECK_POLL_S
+        elif operation == 'check_start':
+            self.check_message = ('Đã vào chế độ kiểm tra kênh: CPU đã nhận trạng thái an toàn toàn bộ (ACK). '
+                                  'Đầu ra giữ nguyên như đặt cho tới khi đổi, "Về an toàn" hoặc kết thúc.')
+        elif operation == 'check_safe':
+            self.check_message = f'Đã về trạng thái an toàn toàn bộ lúc {clock} (ACK).'
+        else:
+            words = ', '.join(f'[{w["address"]}]=' + ' '.join(f'0x{v:04X}' for v in w['values'])
+                              for w in result['writes'])
+            self.check_message = (f'CPU đã nhận lệnh lúc {clock} (ACK; đầu ra kiểm bằng đo)'
+                                  + (f' · ghi {words}' if words else ' · không cần ghi gì (đã đúng trạng thái)'))
+        self.changed.emit()
+
+    def _check_finished(self):
+        self.check_active = False
+        self.check_poll = None
+        self.check_op = None
+        self.message = 'Đã kết thúc kiểm tra kênh.'
+        callback, self._check_then = self._check_then, None
+        self.changed.emit()
+        if callback is not None:
+            callback()
+
+    def _check_tick(self, now):
+        if self.check_op is not None and now > self.check_deadline:
+            operation = self.check_op
+            self.device.cancel_bench()
+            self.bench_token = None
+            self._check_completed(operation, None, 'Hết thời hạn chờ CPU/mô-đun trả lời')
+            return
+        if self.check_poll and self.check_ready and now >= self._check_next:
+            if not self.check_read(self.check_poll):
+                self.check_poll = None
+                self.changed.emit()
+
     def request_disconnect(self):
         """Disconnect; outputs that may be powered are switched off first (CB-16)."""
-        if self.paused and self.outputs_may_be_powered() and self.link_open:
+        if self.check_active:
+            self.check_end(then=self.disconnect_device)  # Full safe state, then disconnect.
+        elif self.paused and self.outputs_may_be_powered() and self.link_open:
             self.stop(then=self.disconnect_device)  # Supplies off, then the session ends.
         elif not self.busy and self.outputs_may_be_powered() and self.can_power_off:
             self.power_off(then=self.disconnect_device)
@@ -303,7 +657,8 @@ class Backend(QObject):
 
     @property
     def can_start(self):
-        if self.busy or self.closed or self.shutdown_requested or self.connection not in READY_STATES:
+        if (self.busy or self.closed or self.shutdown_requested or self.check_active
+                or self.connection not in READY_STATES):
             return False
         # Readiness = the CPU answered FC03 on connect; each test starts with a
         # fresh FC03 and every read checks BootId/ModeEcho.
@@ -352,6 +707,10 @@ class Backend(QObject):
     def connect_device(self):
         if self.busy or self.closed or self.shutdown_requested:
             return
+        if self.check_active:
+            self.message = 'Kết thúc kiểm tra kênh (hoặc Ngắt kết nối) trước khi kết nối lại.'
+            self.changed.emit()
+            return
         self.disconnect_device()
         self.connection_adapter = 'mock'
         self.epoch += 1
@@ -366,15 +725,29 @@ class Backend(QObject):
             self.device.bench_connect(self.bench_token)
         self.changed.emit()
 
-    def connect_serial(self, settings):
+    def connect_serial(self, settings, meter_port=None, meter_baudrate=None):
+        """Open the CPU COM port; ``meter_port`` also opens the PC's RS485
+        meter bus when the bench has one. ``meter_baudrate`` (operator choice)
+        overrides ``hardware.meter_bus.baudrate``; parity/stop bits/timeout
+        always come from ``hardware.meter_bus``."""
         if self.busy or self.closed or self.shutdown_requested:
             return False
+        if self.check_active:
+            raise ValueError('Kết thúc kiểm tra kênh (hoặc Ngắt kết nối) trước khi kết nối lại.')
         if not isinstance(settings, SerialSettings):
             raise ValueError('Cấu hình serial không hợp lệ.')
+        if meter_port and meter_port == settings.port:
+            raise ValueError('COM mô-đun đo phải khác COM của CPU.')
+        if meter_baudrate is not None and meter_baudrate not in SERIAL_BAUDRATES:
+            raise ValueError(f'Baud mô-đun đo {meter_baudrate} không hợp lệ.')
         self.disconnect_device()
         self.connection_adapter = settings.adapter
         self.serial_settings = settings
         self.device.open_serial(settings)
+        if meter_port and self.has_meter_bus:
+            self.meter_port = meter_port
+            self.meter_baudrate = self.device.meter_settings(meter_port, baudrate=meter_baudrate).baudrate
+            self.device.open_meter(meter_port, meter_baudrate)
         return True
 
     def _serial_status(self, state, detail):
@@ -433,10 +806,13 @@ class Backend(QObject):
             self.changed.emit()
 
     def _frame_logged(self, simulation, direction, raw):
+        """Keep the last complete TX/RX pair; a new request waits in 'pending'
+        until its reply, so the dialog never flashes a TX-only line."""
         frames = self.stm32.frames.setdefault(simulation, {})
         if direction == 'TX':
-            frames.clear()
-        frames[direction] = bytes(raw)
+            frames['pending'] = bytes(raw)
+        else:
+            frames.update(TX=frames.pop('pending', b''), RX=bytes(raw))
 
     def stage_stm32(self, address, values):
         words = stm32_write_words(address, values, self.cpu_map.write_count)
@@ -448,6 +824,24 @@ class Backend(QObject):
         self.stm32.staged.discard(address)
         self.stm32_changed.emit()
 
+    def set_cpu_slave(self, slave):
+        """Operator choice of the CPU slave ID (default ``hardware.py`` → slave,
+        A45 11), e.g. when the board ID switch differs. Only while no link is
+        open and nothing runs; the simulator answers at the same ID."""
+        if (self.busy or self.closed or self.check_active or self.bench_token is not None
+                or self.serial_state in ('connecting', 'open') or self.link_open):
+            return False
+        if not isinstance(slave, int) or isinstance(slave, bool) or not 1 <= slave <= 247:
+            return False
+        if slave != self.device.io_map.slave:
+            self.device.io_map.slave = slave
+            self.device.stm32_simulator.slave = slave
+            self.cpu_slave = slave
+            self.stm32.invalidate()
+            self.stm32_changed.emit()
+            self.changed.emit()
+        return True
+
     def check_cpu_slave(self, slave):
         """Only the CPU is on the PC's bus: every stm32 request goes to its slave ID.
 
@@ -457,7 +851,7 @@ class Backend(QObject):
         io = self.device.io_map
         if slave != io.slave:
             boards = ', '.join(f'{board} ID {sid}' for _, board, sid, _ in self.cpu_map.forwards)
-            raise ValueError(f'PC chỉ giao tiếp với CPU slave {io.slave} (hardware.py → slave); không gửi tới '
+            raise ValueError(f'PC chỉ giao tiếp với CPU slave {io.slave} (ô ID CPU, mặc định hardware.py → slave); không gửi tới '
                              f'slave {slave}. Bo con ({boards}) nằm trên bus riêng của CPU: điều khiển bằng thanh ghi '
                              f'của CPU.')
 
@@ -489,6 +883,9 @@ class Backend(QObject):
             raise ValueError('Ứng dụng đang bận hoặc đóng.')
         if self.bench_token is not None:
             raise ValueError('Bộ chạy bài đang dùng STM32 (đang xác minh kết nối).')
+        if address is not None and self.check_active:
+            raise ValueError('Đang ở chế độ Kiểm tra kênh: đổi đầu ra trên trang đó (hoặc kết thúc kiểm tra kênh '
+                             'trước khi ghi thanh ghi trực tiếp).')
         if not simulation and (self.serial_state != 'open' or self.connection_adapter != 'rtu'):
             raise ValueError('Mở COM ở chế độ Modbus RTU trước khi giao tiếp STM32 thật.')
         values = None
@@ -543,6 +940,7 @@ class Backend(QObject):
                 decode_stm32([0] + words, self.cpu_map)
                 self.stm32.mod_buf_to_read[:] = [0] + words
                 self.stm32.received_at = result['timestamp']
+                self.stm32.received_clock = datetime.now().strftime('%H:%M:%S')
                 self.stm32.read_valid = True
                 self.stm32.message = f'Đã đọc DI 1–{last}; thời điểm lấy mẫu trong MCU chưa xác định.'
             except (ValueError, KeyError, TypeError) as exc:
@@ -592,7 +990,13 @@ class Backend(QObject):
 
     def disconnect_device(self):
         self._after_poweroff = None
+        if self.check_active:
+            self.check_active = False  # Link gone: the check mode ends, output state unknown.
+            self.check_poll = None
+            self.check_op = None
+            self._check_then = None
         self.power_established.clear()  # Output state unknown once the link is gone.
+        self._set_self_test(False)
         if self.paused:
             # Outputs were already returned to the safe state when pausing.
             self.session["events"].append({"at": utc_now(), "event": "disconnect_while_paused"})
@@ -604,6 +1008,8 @@ class Backend(QObject):
         self.bench_token = None
         self.device.close_serial()
         self.device.close_virtual()
+        self.device.close_meter()
+        self.device.meter_virtual_connection.close(notify=False)
         self.stm32.invalidate()
         self.stm32.message = 'Đã ngắt; cần đọc lại STM32.'
         self.stm32_changed.emit()
@@ -679,7 +1085,9 @@ class Backend(QObject):
         }
         self.session.update(state="running", verdict="Đang chạy", ended_at=None)
         self.session["planned"].extend(t["id"] for t in selected)
+        self.step_run = self.step_mode and self.step_allowed
         self.session["events"].append({"at": utc_now(), "event": "start", "real_hardware": not self.run_simulation,
+                                       "step_mode": self.step_run,
                                        "operator_confirmed": bool(confirm_real) if not self.run_simulation else None,
                                        "scenario": self.device.scenario if self.run_simulation else None})
         self.device.set_simulation_time_scale(self.time_scale)
@@ -746,9 +1154,11 @@ class Backend(QObject):
             self.manual_input_changed.emit()
 
     def _manual_checks(self, step):
-        """Checks the operator enters by hand (``manual`` inputs)."""
+        """Checks the operator enters by hand (``manual`` inputs; not those
+        declared ``ask=False``, which record their nominal value)."""
         inputs = self.profile.hardware["stm32_io"]["inputs"]
-        return [c for c in step["checks"] if inputs.get(c["signal"], {}).get("kind") == "manual"]
+        return [c for c in step["checks"] if inputs.get(c["signal"], {}).get("kind") == "manual"
+                and inputs[c["signal"]].get("ask", True)]
 
     def _request_manual(self, step, checks):
         inputs = self.profile.hardware["stm32_io"]["inputs"]
@@ -870,12 +1280,16 @@ class Backend(QObject):
     def _measure_stm32(self, now):
         step = self.test["steps"][self.step_index]
         manual = self._manual_checks(step)
-        signals = [c["signal"] for c in step["checks"] if c not in manual]
+        # Meters not fitted (installed=False) and manual entries never asked
+        # (ask=False) are not read; their checks get the nominal value in
+        # _evaluate_step.
+        signals = [c["signal"] for c in step["checks"]
+                   if c not in manual and not self.device.io_map.nominal_source(c["signal"])]
         if not signals:
             return  # Hold step or operator entry only: nothing to read.
         self.bench_token = str(uuid.uuid4())
         try:
-            budget = self.device.bench_measure(self.bench_token, signals, self.run_simulation)
+            budget = self.device.bench_measure(self.bench_token, signals, self.run_simulation, step.get("meter"))
         except ValueError as error:
             self.bench_token = None
             self._fatal(str(error))
@@ -886,6 +1300,9 @@ class Backend(QObject):
         if self.closed or token != self.bench_token:
             return
         self.bench_token = None
+        if operation.startswith("check_"):
+            self._check_completed(operation, result, error)
+            return
         if operation == "connect":
             simulated = result["simulation"] if result else self.run_simulation
             slave = self.device.io_map.slave
@@ -898,8 +1315,7 @@ class Backend(QObject):
             elif simulated:
                 self.connection = READY_SIMULATION
                 self._store_bench_samples(result)
-                self.message = ("MÔ PHỎNG · STM32 giả lập đã trả lời FC03 qua COM ảo (khung Modbus RTU + CRC). "
-                                f"Bản đồ {self.cpu_map.name}; MCU không có tín hiệu bảo vệ.")
+                self.message = f"Mô phỏng sẵn sàng · CPU slave {slave} · bản đồ {self.cpu_map.name}"
             else:
                 self.connection = READY_REAL
                 self._store_bench_samples(result)
@@ -921,6 +1337,7 @@ class Backend(QObject):
             self._fatal(error)
             return
         if operation == "measure":
+            self.last_measure_raw = dict(result.get("raw", {}))
             self._store_bench_samples(result)
         else:
             if self.attempt is not None:
@@ -948,6 +1365,7 @@ class Backend(QObject):
         self.stm32.source = (bool(result["simulation"]), result["slave"])
         self.stm32.mod_buf_to_read[:] = [0] + words
         self.stm32.received_at = result["timestamp"]
+        self.stm32.received_clock = datetime.now().strftime("%H:%M:%S")
         self.stm32.read_valid = True
         self.stm32.message = "DI do bộ chạy bài đọc (FC03); thời điểm lấy mẫu trong MCU chưa xác định."
         self.stm32_changed.emit()
@@ -956,9 +1374,8 @@ class Backend(QObject):
         if self.closed:
             return
         now = time.monotonic()
-        if self.stm32.read_valid and (now - self.stm32.received_at) * 1000 > READ_STALE_MS:
-            self.stm32.read_valid = False
-            self.stm32_changed.emit()
+        # The two-bank DI view keeps its last read until the next read, an
+        # error, a source change or a disconnect (no display timeout).
         expired = False
         for sid, sample in list(self.samples.items()):
             if sample.quality == "valid" and (now - sample.timestamp) * 1000 > self.definitions[sid]["stale_ms"]:
@@ -968,6 +1385,8 @@ class Backend(QObject):
             self.samples_changed.emit()
             self.changed.emit()
         self.signal_model.refresh(self.samples)
+        if self.check_active or self.check_op is not None:
+            self._check_tick(now)
         if not self.busy:
             return
         if self.phase.endswith(("_ack", "_confirm")) and now > self.deadline:
@@ -1040,7 +1459,7 @@ class Backend(QObject):
             step = self.test["steps"][self.step_index]
             manual = self._manual_checks(step)
             if all(self.samples.get(c["signal"], Sample()).timestamp >= self.capture_after
-                   for c in step["checks"] if c not in manual):
+                   for c in step["checks"] if c not in manual and not self.device.io_map.nominal_source(c["signal"])):
                 if manual:
                     self._request_manual(step, manual)  # Outputs stay applied while the operator measures.
                 else:
@@ -1048,6 +1467,82 @@ class Backend(QObject):
             elif now >= self.deadline:
                 self._fatal("Không có mẫu mới hợp lệ sau thời gian ổn định")
         self.changed.emit()
+
+    # ---- Step mode (Chạy từng bước) ------------------------------------------
+    # Same runner, same Device sequences: after a step is measured and judged
+    # the run holds in phase 'step_hold' with the step's outputs still applied
+    # (as for an operator entry), so the operator can check them with a meter
+    # or oscilloscope. Next step / measure again / stop are explicit actions.
+
+    @property
+    def step_allowed(self):
+        """Step mode applies only to manual runs: automatic runs and the
+        self-test always run a whole pass without holding (user 2026-12-14)."""
+        return self.mode == Mode.MANUAL
+
+    def set_step_mode(self, enabled):
+        """Hold after every step of the next runs (changed only between runs)."""
+        if self.busy:
+            return False
+        self.step_mode = bool(enabled)
+        self.changed.emit()
+        return True
+
+    @property
+    def step_holding(self):
+        return self.phase == "step_hold"
+
+    def step_next(self):
+        """Leave the held step: next step, or the test's cleanup after the last one."""
+        if not self.step_holding or self.stopping or self.pause_requested:
+            return False
+        self.attempt.setdefault("step_events", []).append(
+            {"at": utc_now(), "event": "next", "step_id": self.test["steps"][self.step_index]["id"]})
+        self._advance_step()
+        self.changed.emit()
+        return True
+
+    def step_remeasure(self):
+        """Measure the held step again without touching the outputs. Its
+        earlier readings move to ``superseded`` (kept, not judged)."""
+        if not self.step_holding or self.stopping or self.pause_requested:
+            return False
+        step = self.test["steps"][self.step_index]
+        kept = [m for m in self.attempt["measurements"] if m["step_id"] != step["id"]]
+        self.attempt.setdefault("superseded", []).extend(
+            m for m in self.attempt["measurements"] if m["step_id"] == step["id"])
+        self.attempt["measurements"] = kept
+        self.attempt.setdefault("step_events", []).append(
+            {"at": utc_now(), "event": "remeasure", "step_id": step["id"]})
+        now = time.monotonic()
+        self.phase = "sampling"
+        self.capture_after = now
+        self.deadline = now + OPERATION_TIMEOUT_MS / 1000
+        self.message = f"{self.test['id']} / {step['id']} · Đo lại (đầu ra giữ nguyên)"
+        self._measure_stm32(now)
+        self.changed.emit()
+        return True
+
+    def step_snapshot(self):
+        """What the step-mode bar shows: the test/step, its phase and this
+        step's judged readings (with raw words)."""
+        if not self.busy or self.test is None or self.step_index >= len(self.test["steps"]):
+            return None
+        step = self.test["steps"][self.step_index]
+        readings = []
+        for m in self.attempt["measurements"] if self.attempt else []:
+            if m["step_id"] != step["id"]:
+                continue
+            definition = self.definitions.get(m["signal"], {})
+            readings.append(dict(signal=m["signal"], label=definition.get("label", m["signal"]),
+                                 unit=definition.get("unit", ""), value=m["value"], nominal=m.get("nominal"),
+                                 tolerance=m.get("tolerance"), status=m["status"], source=m.get("source", ""),
+                                 raw=self.last_measure_raw.get(m["signal"])))
+        remaining = (max(0.0, (self.wait_until - time.monotonic()) * self.effective_time_scale)
+                     if self.phase == "settling" else None)
+        return dict(test_id=self.test["id"], test_name=self.test["name"], step_id=step["id"],
+                    title=step["title"], index=self.step_index + 1, total=len(self.test["steps"]),
+                    phase=self.phase, holding=self.step_holding, remaining=remaining, readings=readings)
 
     def _remember_requests(self, actions, step_id):
         """Keep the last requested value per command signal for display only.
@@ -1070,21 +1565,45 @@ class Backend(QObject):
         step = self.test["steps"][self.step_index]
         judged = judged or {}
         for check in step["checks"]:
+            source = self.device.io_map.nominal_source(check["signal"])
+            if source:
+                # Meter not fitted (installed=False) or manual entry never asked
+                # (ask=False): the nominal value, quality "default" (not measured).
+                sample = Sample(check["nominal"], now, "default", source)
+                self.samples[check["signal"]] = sample
+                judged = {**judged, check["signal"]: (sample, now)}
             sample, at = judged.get(check["signal"], (self.samples.get(check["signal"]), now))
             status, reason = evaluate(check, sample, at, self.definitions[check["signal"]]["stale_ms"])
             if sample is not None and sample.quality == "default" and status != "ERROR":
-                reason += " · mặc định, chưa đo (không nhập)"
+                # "Chi tiết" stays "Trong/Ngoài giới hạn" (user 2026-12-14); the
+                # record keeps quality "default" + source, the session ends with
+                # "Có giá trị mặc định chưa đo".
                 self.attempt["defaults_used"] = True
             self.attempt["measurements"].append({**check, "step_id": step["id"], "step_title": step["title"],
                 "value": sample.value if sample else None, "quality": sample.quality if sample else "unknown",
-                "timestamp": utc_now(), "status": status, "reason": reason})
+                "source": sample.source if sample else "", "timestamp": utc_now(), "status": status,
+                "reason": reason})
             if status != "ERROR":
                 self.measurement_history[check["signal"]] = {
                     "value": sample.value, "status": status, "test_id": self.test["id"], "step_id": step["id"],
-                    "at": datetime.now().strftime("%H:%M:%S"), "source": sample.source}
+                    "at": datetime.now().strftime("%H:%M:%S"), "source": sample.source,
+                    "nominal": check.get("nominal"), "tolerance": check.get("tolerance")}
             if status == "ERROR":
                 self._fatal(reason)
                 return
+        if self.step_run:
+            # Step mode: keep the outputs applied until the operator moves on.
+            self.phase = "step_hold"
+            statuses = [m["status"] for m in self.attempt["measurements"] if m["step_id"] == step["id"]]
+            verdict = (" · FAIL" if "FAIL" in statuses else " · PASS" if statuses and set(statuses) == {"PASS"}
+                       else "")
+            self.message = (f"{self.test['id']} / {step['id']} · Đang giữ bước{verdict}: đầu ra giữ nguyên · "
+                            "Bước tiếp / Đo lại / Dừng")
+            self.changed.emit()
+            return
+        self._advance_step()
+
+    def _advance_step(self):
         self.step_index += 1
         if self.step_index < len(self.test["steps"]):
             self._issue("apply")
@@ -1198,12 +1717,12 @@ class Backend(QObject):
         verdict = "ABORTED" if aborted else "ERROR" if "ERROR" in statuses else "FAIL" if "FAIL" in statuses else "Chưa đầy đủ" if any(s != "PASS" for s in statuses) else "PASS"
         defaults = any(a.get("defaults_used") for a in self.session["attempts"])
         self.session.update(state="finished", verdict=verdict, ended_at=utc_now(), defaults_used=defaults)
+        if self.mode == Mode.SELF:
+            self._set_self_test(verdict == "PASS")
         self.phase = "idle"
         notes = ""
         if self.session.get("stopped_by"):
             notes += f" · Dừng cả lượt vì {self.session['stopped_by']} FAIL"
-        if defaults:
-            notes += " · Có giá trị mặc định chưa đo"
         where = "MÔ PHỎNG" if self.session.get("simulation", True) else "COM THẬT"
         self.message = f"Kết thúc · {verdict}{notes} · Kết quả {where}"
         self._checkpoint()
@@ -1216,13 +1735,61 @@ class Backend(QObject):
             self.store.save(deepcopy(self.session))
 
     def save_again(self):
+        """Nút "Lưu lại kết quả": đánh dấu phiên đã lưu (``saved_at``, hiện trong Lịch sử) rồi ghi."""
+        if self.session is not None and not self.session.get("saved_at"):
+            self.session["saved_at"] = utc_now()
         self._checkpoint()
+
+    def _update_stored(self, session, **fields):
+        """Set ``fields`` on a stored session and return the updated copy. The current session goes through
+        the normal checkpoint; an earlier one (Lịch sử) is rewritten atomically in place, never through the
+        coalescing checkpoint queue of the running session."""
+        if self.session is not None and session.get("id") == self.session.get("id"):
+            self.session.update(deepcopy(fields))
+            self._checkpoint()
+            return deepcopy(self.session)
+        updated = deepcopy(session)
+        updated.update(deepcopy(fields))
+        write_session(self.store.folder, updated)
+        return updated
+
+    def store_report_info(self, session, info):
+        """Keep the biên bản fields (``report``) with a stored session; the session counts as saved."""
+        return self._update_stored(session, report=info, saved_at=session.get("saved_at") or utc_now())
+
+    def store_report_files(self, session, paths):
+        """Remember the Excel/PDF files written for a session (deleted with it from Lịch sử)."""
+        files = list(dict.fromkeys(list(session.get("report_files") or []) + [str(p) for p in paths]))
+        return self._update_stored(session, report_files=files)
+
+    def delete_session(self, session):
+        """Remove a session from Lịch sử: its file is deleted. Returns '' or the reason it was refused.
+
+        The current session cannot be deleted while it runs or while a checkpoint is being written (the
+        write would bring the file back); once finished it is forgotten here too (no later checkpoint
+        rewrites it as saved)."""
+        sid = session.get("id")
+        if not sid:
+            return "Phiên không có mã."
+        if self.session is not None and sid == self.session.get("id"):
+            if self.busy or self.session.get("state") != "finished":
+                return "Lượt đang chạy: dừng hoặc chờ kết thúc rồi mới xóa."
+            if self.store.busy:
+                return "Đang ghi phiên, thử lại sau giây lát."
+            for key in ("saved_at", "report", "report_files"):
+                self.session.pop(key, None)
+        try:
+            delete_session_file(self.store.folder, sid)
+        except (OSError, ValueError) as error:
+            return f"Không xóa được file phiên: {error}"
+        return ""
 
     def shutdown(self):
         self.shutdown_requested = True
-        self.set_monitor_simulation(False)
         if self.busy:
             self.stop()  # Ends with the full safe state (supplies off).
+        elif self.check_active:
+            self.check_end(then=self._close)  # Full safe state, then close.
         elif self.outputs_may_be_powered() and self.can_power_off:
             self.power_off(then=self._close)  # CB-16: supplies off before closing.
         else:
@@ -1235,6 +1802,8 @@ class Backend(QObject):
         self.bench_token = None
         self.device.close_serial()
         self.device.close_virtual()
+        self.device.close_meter()
+        self.device.meter_virtual_connection.close(notify=False)
         self.stm32.invalidate()
         self.stm32_changed.emit()
         if self.store.busy:

@@ -1,6 +1,7 @@
-# Dữ liệu mô phỏng cho COM ảo (Stm32Simulator): số đo theo trạng thái kích thích đọc ngược từ mảng DO
-# đã ghi (không theo mã bài). Dữ liệu demo, không phải hiệu chuẩn hay kết quả thật.
-# when: tín hiệu yêu cầu đang đặt (khớp toàn bộ) → measure: giá trị trả về; after_ms: chỉ sau thời gian này.
+# Dữ liệu mô phỏng cho COM ảo (Stm32Simulator + MeterRtuBus): số đo theo trạng thái kích thích đọc ngược từ
+# mảng DO đã ghi (không theo mã bài). Dữ liệu demo, không phải hiệu chuẩn hay kết quả thật.
+# when: tín hiệu yêu cầu đang đặt (khớp toàn bộ, case cụ thể nhất thắng) → measure: giá trị trả về
+# (ADC của CPU hoặc mô-đun đo RS485); after_ms: chỉ sau thời gian này.
 schema_version: 1
 description: Phản hồi mô phỏng của khối theo trạng thái kích thích đọc ngược từ mảng DO đã ghi (không theo mã bài). Giá trị là dữ liệu demo, không phải hiệu chuẩn hay kết quả thật.
 
@@ -8,43 +9,58 @@ description: Phản hồi mô phỏng của khối theo trạng thái kích thí
 stm32_timing: {loop_ms: 50}
 
 stm32_cases:
-  - {when: {ac_36v: 1}, measure: {ac_current: 3}}
-  - {when: {ac_22v: 1}, measure: {ac_A: 22, ac_B: 22, ac_C: 22, ac_current: 1.7}}
-  - {when: {dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1}, measure: {dc_current: 1.37}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1}, measure: {xp1_48: 0.134, xp1_34: 0.255, xp1_37: 0.115}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_40: 0.02}, measure: {xp1_37: 0.19}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_40: 0.5}, measure: {xp1_37: 0.35}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_41: -0.6}, measure: {xp1_34: 0.37}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_41: 0.6}, measure: {xp1_34: 0.17}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_42: 0.16}, measure: {xp1_48: 0.25}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_42: 0.4}, measure: {xp1_48: 0.45}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_40: 3}, measure: {xp1_50: 8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_40: -3}, measure: {xp1_50: -8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_41: 3}, measure: {xp1_49: 8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_41: -3}, measure: {xp1_49: -8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_42: 3}, measure: {xp1_14: -9}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_42: -3}, measure: {xp1_14: 9}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_43: 4.5, set_44: 4.5, set_22: 3}, measure: {xp1_63: -6.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_43: 4.5, set_44: 4.5, set_22: -3}, measure: {xp1_63: 6.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_43: 4.5, set_44: 4.5, set_32: 3}, measure: {xp1_56: -6.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_43: 4.5, set_44: 4.5, set_32: -3}, measure: {xp1_56: 6.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_43: 4.5, set_44: 4.5, set_42: 3}, measure: {xp1_14: -8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_43: 4.5, set_44: 4.5, set_42: -3}, measure: {xp1_14: 8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_22: 0}, measure: {xp1_26: 0}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_32: 0}, measure: {xp1_25: 0}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_22: 3}, measure: {xp1_26: 4.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_22: -3}, measure: {xp1_26: -4.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_32: 3}, measure: {xp1_26: 4.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_32: -3}, measure: {xp1_26: -4.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_40: 0.4}, measure: {xp1_51: -9}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_40: -0.4}, measure: {xp1_51: 9}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_41: 0.4}, measure: {xp1_52: -9}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_41: -0.3}, measure: {xp1_52: 9}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_42: 0.14}, measure: {xp1_29: 0}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_42: 0.09}, measure: {xp1_29: -8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_42: 0.25}, measure: {xp1_29: 8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_4: 27, set_40: 0, set_41: 0, set_42: 0, set_15: 0}, measure: {xp1_50: 8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_4: 27, set_40: 0, set_41: 0, set_42: 0, set_23: 0, set_54: 3}, measure: {xp1_49: 8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_4: 27, set_40: 0, set_41: 0, set_42: 0, set_23: 0, set_54: -3}, measure: {xp1_49: -8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_4: 27, set_40: 0, set_41: 0, set_42: 0, set_12: 0}, measure: {xp1_50: 8.5, xp1_49: -8.5}}
-  - {when: {ac_22v: 1, dc_27v: 1, dc_15v_pos: 1, dc_15v_neg: 1, set_4: 27, set_40: 0, set_41: 0, set_42: 0, set_13: 5}, measure: {xp1_50: 8, xp1_49: -8}}
+  # TS1: AC 36 V (rơ-le chọn + đóng/cắt), 22 V (chỉ đóng/cắt); hằng số, không mô phỏng xung khởi động
+  - {when: {ac_on: 1, ac_36v: 1}, measure: {ac_u_a: 36, ac_u_b: 36, ac_u_c: 36, ac_i_a: 3, ac_i_b: 3, ac_i_c: 3}}
+  - {when: {ac_on: 1}, measure: {ac_u_a: 22, ac_u_b: 22, ac_u_c: 22, ac_i_a: 1.7, ac_i_b: 1.7, ac_i_c: 1.7}}
+  # TS2: mỗi mô-đun theo rơ-le nguồn của nó; nguồn âm đọc giá trị âm
+  - {when: {dc_15v_pos: 1}, measure: {dc_u_p15: 15, dc_i_p15: 1.37}}
+  - {when: {dc_27v: 1}, measure: {dc_u_p27: 27, dc_i_p27: 1.37}}
+  - {when: {dc_15v_neg: 1}, measure: {dc_u_n15: -15, dc_i_n15: -1.37}}
+  - {when: {dc_10v24_neg: 1}, measure: {dc_u_n10: -10.24, dc_i_n10: -1.37}}
+  - {when: {dc_5v: 1}, measure: {dc_u_p5: 5, dc_i_p5: 1.37}}
+  # TS3–TS19: khối có đủ nguồn (AC 22 V + 5 nguồn DC) và kích thích DAC qua RLMUX 1
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1}, measure: {xp1_48: 0.134, xp1_34: 0.255, xp1_37: 0.115}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0.02}, measure: {xp1_37: 0.19}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0.5}, measure: {xp1_37: 0.35}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_41: -0.6}, measure: {xp1_34: 0.37}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_41: 0.6}, measure: {xp1_34: 0.17}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_42: 0.16}, measure: {xp1_48: 0.25}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_42: 0.4}, measure: {xp1_48: 0.45}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 3}, measure: {xp1_50: 8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: -3}, measure: {xp1_50: -8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_41: 3}, measure: {xp1_49: 8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_41: -3}, measure: {xp1_49: -8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_42: 3}, measure: {xp1_14: -9}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_42: -3}, measure: {xp1_14: 9}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, pulse_10khz: 1, set_43: 4.5, set_44: 4.5, set_22: 3}, measure: {xp1_63: -6.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, pulse_10khz: 1, set_43: 4.5, set_44: 4.5, set_22: -3}, measure: {xp1_63: 6.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, pulse_10khz: 1, set_43: 4.5, set_44: 4.5, set_32: 3}, measure: {xp1_56: -6.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, pulse_10khz: 1, set_43: 4.5, set_44: 4.5, set_32: -3}, measure: {xp1_56: 6.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, pulse_10khz: 1, set_43: 4.5, set_44: 4.5, set_42: 3}, measure: {xp1_14: -8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, pulse_10khz: 1, set_43: 4.5, set_44: 4.5, set_42: -3}, measure: {xp1_14: 8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_22: 0}, measure: {xp1_26: 0}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_32: 0}, measure: {xp1_25: 0}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_22: 3}, measure: {xp1_26: 4.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_22: -3}, measure: {xp1_26: -4.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_32: 3}, measure: {xp1_26: 4.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_32: -3}, measure: {xp1_26: -4.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0.4}, measure: {xp1_51: -9}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: -0.4}, measure: {xp1_51: 9}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_41: 0.4}, measure: {xp1_52: -9}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_41: -0.3}, measure: {xp1_52: 9}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_42: 0.14}, measure: {xp1_29: 0}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_42: 0.09}, measure: {xp1_29: -8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_42: 0.25}, measure: {xp1_29: 8.5}}
+  # TS20–TS24: mức 0 tại 40/41/42 (RLMatrix 2) + lệnh của bài + DAC vào 53/54
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_15: 0, set_53: 3}, measure: {xp1_50: -8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_15: 0, set_53: -3}, measure: {xp1_50: 8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_23: 0, set_54: 3}, measure: {xp1_49: -8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_23: 0, set_54: -3}, measure: {xp1_49: 8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_12: 0, set_53: 3}, measure: {xp1_50: -8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_12: 0, set_53: -3}, measure: {xp1_50: 8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_12: 0, set_54: 3}, measure: {xp1_49: -8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_12: 0, set_54: -3}, measure: {xp1_49: 8.5}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_13: 0, set_53: 3}, measure: {xp1_50: -8}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, set_13: 0, set_53: -3}, measure: {xp1_50: 8}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, out6_5v: 1, set_13: 5, set_54: 3}, measure: {xp1_49: -8}}
+  - {when: {ac_on: 1, dc_15v_pos: 1, dc_27v: 1, dc_15v_neg: 1, dc_10v24_neg: 1, dc_5v: 1, set_40: 0, set_41: 0, set_42: 0, out6_5v: 1, set_13: 5, set_54: -3}, measure: {xp1_49: 8}}

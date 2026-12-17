@@ -29,19 +29,19 @@ PC ──FC06/FC16 (USART2, slave 8 + công tắc; A45: 11)──► mod_buf_to_
                 vòng lặp main(): nếu mod_buf_to_write[1] (Mode) == 1 → memcpy 40 word → Modbus_DO
                                        │
      ┌─ Matrix0…Matrix4_1 (21–28) ──FC16──► RLMatrix 1–4  ID 6–9,  reg 0–1 ─► 4 × 32 rơ-le tín hiệu (8 vào × 4 ra)
-     ├─ MUX, MUX2 (11–12; MUX3/4 13–14 theo cờ) ──FC06──► RLMUX ID 10–11 (12–13), reg 0 ─► chọn điểm đo về ADC/module
+     ├─ MUX, MUX2 (11–12; MUX3/4 13–14 theo cờ) ──FC06──► RLMUX ID 10–11 (12–13), reg 0 ─► chọn điểm đo về ADC
      ├─ Power (15) ──FC06──► RLPW ID 3, reg 0 ─► rơ-le nguồn
      ├─ DAC_val (7) ─► DAC1 chân PA4 trên CPU (mức analog DUY NHẤT PC tạo ra)
      ├─ DOUT    (8) ─► 10 chân GPIO trên CPU
      └─ DataO1/2 (encoder), DataO3 (SSI), DataO4/5 (xung), CDT + DataT (UART) ─► ngoại vi trên CPU
-Module_update() (3 module đo, hiện là giá trị gán sẵn) + ADC 5 kênh + điện trở + DIN + encoder
+ADC 5 kênh + điện trở + DIN + encoder
      + BoardErr/LoopCnt/ModeEcho ─► Modbus_DI ─memcpy cuối vòng─► mod_buf_to_read ─FC03─► PC
 ```
 
 Hiểu đúng ba loại tín hiệu PC ghi xuống:
 - **Cấp nguồn / cấp tín hiệu dạng bit** (`Power`, `Matrix…`, `MUX…`): CPU **không giải mã từng bit**. Nó chuyển **nguyên 16 bit** sang bo con ở **mọi vòng lặp**. Bit nào đóng rơ-le nào là do firmware và mạch của bo con.
 - **Tín hiệu analog** (`DAC_val`): chỉ có **một** DAC trên chân `PA4` của CPU. Giá thử A45 đưa DAC vào một đầu vào của bo matrix rơ-le, rồi đóng điểm giao tới chân `XP1` cần (kiểu `pin` trong `stm32_io`). Các mức cố định (±3 V, 27 V, 5 V, đất, xung) lấy từ nguồn ngoài có sẵn qua rơ-le, không dùng DAC.
-- **ADC là đầu vào đo, không phải đầu ra.** `ADC0…ADC4_val` là 5 kênh đo điện áp **của CPU**, mỗi kênh có dải cố định. Điểm nào trên khối được đưa vào ADC thì do giá trị `MUX` gửi xuống RLMUX quyết định. Dòng AC/DC và áp AC đo bằng **module ngoài** trên bus USART1, CPU đọc rồi đặt vào DI `I_AC`/`I_DC`/`U_AC`.
+- **ADC là đầu vào đo, không phải đầu ra.** `ADC0…ADC4_val` là 5 kênh đo điện áp **của CPU**, mỗi kênh có dải cố định. Điểm nào trên khối được đưa vào ADC thì do giá trị `MUX` gửi xuống RLMUX quyết định. Dòng/áp nguồn đo bằng mô-đun RS485 do **PC** đọc trên bus riêng (CPU không đọc mô-đun; khối DI 13–19 đã bỏ 2026-12-14).
 
 ## 2. Vòng lặp chính và thời gian
 
@@ -57,11 +57,10 @@ Hiểu đúng ba loại tín hiệu PC ghi xuống:
 | 6 | Xung `Pulse_out` từ `DataO4/5`; nạp encoder từ `DataO1/DataO2`, tự xóa hai ô này trong `mod_buf_to_write` | `DO_IDX(DataO1)` | |
 | 7 | SSI: `En = DataO3 bit15`, byte = `bit0–7` | `SSI_Output` | |
 | 8 | Quy đổi 5 kênh áp, đo điện trở tự chuyển thang | `ADC_process()` | 1–5 ms |
-| 9 | `DAC_Out(1.62 − DAC_val/1000 × 1.55)` | | |
+| 9 | `DAC_Out(1.65 − DAC_val/100/3)` (DAC_val = 0,01 V tại DAC_OUT, 2026-12-16) | | |
 | 10 | Đọc 10 DIN, xuất 10 DOUT (trừ chân đang dùng cho encoder/SSI/xung) | `GPIO_Read_Channel`, `GPIO_Write_Channel` | |
-| 11 | Số đo module → `I_AC`, `I_DC`, `U_AC`, `MeasValid`, `Cnt_*` | `Module_update()` (mục 9) | 0 (placeholder) |
-| 12 | `BoardErr` từ `Error_M[ID]` của các bo vừa gửi + bit module; `LoopCnt++`; `ModeEcho = Modbus_DO.Mode` | | |
-| 13 | Chép `Modbus_DI` → `mod_buf_to_read` (đây là lúc PC thấy số đo mới) | `memcpy` | |
+| 11 | `BoardErr` từ `Error_M[ID]` của các bo vừa gửi; `LoopCnt++`; `ModeEcho = Modbus_DO.Mode` | | |
+| 12 | Chép `Modbus_DI` → `mod_buf_to_read` (đây là lúc PC thấy số đo mới) | `memcpy` | |
 | 14 | Nhận/phát UART ngoại vi | `rev_data_from_usart`, `send_data_to_usart` | |
 
 - **Chu kỳ ước tính ≈ 60–70 ms** với 4 RLMatrix + 2 RLMUX + RLPW đều trả lời (3 × `Delay(10)` + 5 × `Delay(2)` + 7 giao dịch + ADC). **Chưa đo trên mạch**: đọc `LoopCnt` hai lần cách nhau vài giây trong hộp thoại Hai mảng STM32.
@@ -81,7 +80,6 @@ Hiểu đúng ba loại tín hiệu PC ghi xuống:
 | RLMatrix 1–4 | `0x06`–`0x09` | FC16 reg `0x0000`, 2 word | `Matrix0/1`, `Matrix2_0/1`… | RLMatrix 1, RL1: `06 10 00 00 00 02 04 00 01 00 00 B8 1B` |
 | RLMUX 1–4 | `0x0A`–`0x0D` | FC06 reg `0x0000` | `MUX`, `MUX2`… | `MUX = 0x1F03` → `0A 06 00 00 1F 03 C0 80` |
 | RLPW | `0x03` | FC06 reg `0x0000` | `Power` | `Power = 0x0002` → `03 06 00 00 00 02 09 E9` |
-| Module đo dòng AC / dòng DC / áp AC | đề xuất `0x05`, `0x0E`, `0x0F` | chưa gửi (`MODULE_PLACEHOLDER = 1`) | → DI 13–19 | — |
 | HMI | `0x04` | chỉ khi `Mode ≠ 1`: FC03 đọc 5 thanh ghi, rồi ghi LED | — | `04 03 00 00 00 05 85 9C` |
 | Bo switch | `0x01` | **không gửi** (`SW01`/`SW02` để dạng chú thích) | — | — |
 
@@ -98,23 +96,23 @@ Hiểu đúng ba loại tín hiệu PC ghi xuống:
 |---|---|
 | `DOUT` bit 0–9 | `PE5, PE6, PC13, PC14, PC3, PA0, PA1, PA2, PA3, PA5` (`gpio_all.h`). Bit 5–7 bị encoder chiếm khi đang phát xung; bit 1–3 bị SSI chiếm khi `SSI.En = 1`; bit 0 bị `Pulse_out` chiếm khi bật |
 | `DIN` bit 0–9 | `PE7, PE8, PE9, PE10, PE11, PE12, PE13, PE14, PE15, PB10` (`gpio_all.h`), pull-up, kích mức thấp |
-| `DAC_val` | DAC1 `PA4`: `V = 1,62 − DAC_val/1000 × 1,55`, cập nhật mỗi vòng. Firmware **tự kẹp** mã DAC trong `0–4095` (`adc.c`), nên mã ngoài khoảng ≈ `−1083…+1045` bị bão hòa mà không báo lỗi. **`DAC_val = 0` cho 1,62 V tại PA4, không phải 0 V**; điện áp thật tại `XP1` phụ thuộc tầng khuếch đại sau PA4 (cần đo hiệu chuẩn) |
-| ADC 5 kênh | ADC1 + DMA quét liên tục (`adc.c`). `ADC0` ch9 `PB1` ×62,5 (±100 V); `ADC1` ch8 `PB0` ×30,3 (±50 V); `ADC2` ch14 `PC4` ×14,5 (±24 V); `ADC3` ch15 `PC5` ×8,33 (±12 V); `ADC4` ch7 `PA7` ×4,55 (±7,5 V). `V = (offset − raw × gain) × hệ số`, gửi `int16 = V × 100`. Offset hiệu chỉnh cứng trong `ADC_process()`. Mỗi vòng lấy 1 giá trị DMA mới nhất, **không lấy trung bình** |
+| `DAC_val` | DAC1 `PA4`: `V = 1,65 − DAC_val/100/3`, cập nhật mỗi vòng; tầng U10B (G = 3) cho `DAC_OUT = 0,01 V × DAC_val`. Firmware **tự kẹp** mã DAC trong `0–4095` (`adc.c`); bộ đệm DAC chỉ ra 0,2…3,1 V nên dùng được `−435…+435` (±4,35 V). Chi tiết, hiệu chuẩn: [08](08_DIEU_KHIEN_BO_CON.md) mục 7.5 |
+| ADC 5 kênh | ADC1 + DMA quét liên tục (`adc.c`). `ADC0` ch9 `PB1` ×7,692 (±12,7 V); `ADC1` ch8 `PB0` ×2,128 (±3,5 V) (H = R54/R56 theo linh kiện hàn lại 2026-12-16); `ADC2` ch14 `PC4` ×14,5 (±24 V); `ADC3` ch15 `PC5` ×8,33 (±13,7 V); `ADC4` ch7 `PA7` ×4,55 (±7,5 V). `V = (1,65 − raw × 0,00080566) × H`, gửi `int16 = V × 100`. Chi tiết: [08](08_DIEU_KHIEN_BO_CON.md) mục 7.4. ADCCLK 21 MHz, lấy mẫu 480 chu kỳ; **lọc thông thấp bậc 1** trong vòng lặp chính (10 mẫu/vòng, `ADC_FILTER_ALPHA` = 0,1, nhớ qua vòng, khởi động lại khi lệnh PC đổi; 2026-12-16), làm tròn 0,01 V |
 | Điện trở | ch6 `PA6`, chuyển thang bằng `PE0–PE4`, mỗi bước `Delay(1)` |
 
 ## 5. `Mode ≠ 1` (mặt máy HMI) và khi MCU khởi động lại: lưu ý an toàn
 
 - Khi khởi động, các mảng toàn cục bằng 0, tức `Mode = 0`. Lúc đó **`HMI_processing()` điều khiển** và vẫn gửi xuống bo con ở mọi vòng (chỉ `memcpy` khi `Mode = 1`, nên các word không bị HMI sửa giữ giá trị `Modbus_DO` cũ: sau reset là 0, nếu PC tự ghi `Mode = 0` thì là giá trị lần chép cuối):
-  - `Power` bit 7–9 **luôn bật**; bit 1/2/4/6 theo nút mặt máy (24/12/5/3,3 V trên giá thử cũ). **Trên A45 các bit này là rơ-le AC 36 V pha B/C, AC 22 V pha B và +27 V** (`Yeu cau gia thu.md` mục 9.3): chỉ an toàn khi không có bo HMI hoặc không ai bấm nút;
+  - `Power` bit 7–9 **luôn bật**; bit 1/2/4/6 theo nút mặt máy (24/12/5/3,3 V trên giá thử cũ). **Trên A45 (đấu dây 2026-12-13) bit 7–9 là RL8 chọn 36 V pha C, RL9 đóng/cắt pha C, RL10 chọn 36 V pha A**: RL8 + RL9 đưa 36 V vào XP1-21. Vì vậy người dùng **bỏ phần HMI** trong firmware CPU trước khi đấu nguồn AC (mục 9);
   - `MUX` bit 1 và bit 8 bật (RLMUX 1: MUX1 kênh 2, MUX2 kênh 1 nếu các bit khác bằng 0);
   - `SW01`/`SW02`, `DOUT` bit 5–7, `CDT`, encoder theo nút; bo switch không lắp nên `SW01`/`SW02` không có tác dụng.
   - Không có bo HMI: mỗi vòng mất thêm thời gian chờ `t_timeout` cho các khung tới ID 4.
-- Do đó **`safe_state` của PC chỉ giữ được khi `Mode = 1`**. Nếu PC ghi `Mode = 0`, hoặc MCU bị reset (sụt nguồn, nạp lại), giá thử chuyển sang trạng thái mặc định của HMI, **không phải tắt hết**. Profile khai báo `hmi_forced_bits` (A45: `Power` bit 7–9) để không output nào dùng các bit này.
+- Do đó **`safe_state` của PC chỉ giữ được khi `Mode = 1`**. Nếu PC ghi `Mode = 0`, hoặc MCU bị reset (sụt nguồn, nạp lại), giá thử chuyển sang trạng thái mặc định của HMI, **không phải tắt hết**. Giá thử còn HMI thì khai báo `hmi_forced_bits` để không output nào dùng các bit bị ép; A45 không dùng HMI nên không khai báo (firmware phải về an toàn khi `Mode ≠ 1`, mục 9).
 - **PC phát hiện được MCU reset**: `BootId` (DI 53) đổi hoặc `ModeEcho` (DI 52) ≠ 1 → bài ERROR, đầu ra "chưa biết", không tự ghi lại. Người vận hành bấm **Ngắt nguồn** hoặc kết nối lại.
 
 ## 6. Stack Modbus slave (`MIddleware/Modbus_slave`)
 
-- Khởi tạo `eMBInit(MB_RTU, SLAVE_ADDRESS + Slave_ID, …, 115200, MB_PAR_NONE)` với `SLAVE_ADDRESS = 0x08` (`main.h`) và `Slave_ID = Read_board_ID()` (công tắc trên bo); `USART2`, chân hướng `PD7`. T3.5 cố định 1,75 ms vì baud > 19200.
+- Khởi tạo `eMBInit(MB_RTU, SLAVE_ADDRESS + Slave_ID, …, 115200, MB_PAR_NONE)` với `SLAVE_ADDRESS = 0x08` (`main.h`) và `Slave_ID` gán cứng bằng 3 (dòng `Read_board_ID()` đọc công tắc đang bị chú thích) → slave luôn 11; `USART2`, chân hướng `PD7`. T3.5 cố định 1,75 ms vì baud > 19200.
 - Địa chỉ trên khung = chỉ số mảng: `usRegAddress++` (`mbfuncholding.c`) rồi trừ `usRegHoldingStart = 1` (`port.c`).
 - FC03 đọc `mod_buf_to_read`, FC06/FC16 ghi `mod_buf_to_write`. Firmware cũng bật FC17 (đọc DI + ghi DO trong một lần), FC01/05/15 (coil) và FC04. FC04 chỉ trả hằng `0x0304`, không có dữ liệu.
 - **Giới hạn địa chỉ**: `DREG_HOLDING_NREGS = 64` = kích thước mảng (`NUM_HAFTWORD_TO_WRITE/READ = 64`, `main.h`). Vượt index 63 → exception 02, không đè RAM. Exception 03 khi số lượng ngoài `1–125` (FC03) hoặc `1–120` (FC16). Index 40–63 (DO) và 54–63 (DI) nhận được nhưng không dùng; index 0 ghi được ở mức firmware.
@@ -150,7 +148,7 @@ Hiểu đúng ba loại tín hiệu PC ghi xuống:
    - Firmware: thêm trường vào **cuối** `DataOutTypeDef` (index 40 trở đi, còn chỗ tới 63; không chèn giữa để khỏi dời index), gửi nó trong vòng lặp bằng `MBMasterWriteRegister(<ID < 16>, <reg>, Modbus_DO.<word>, t_timeout)` (bọc cờ `USE_*` nếu có thể vắng), thêm bit `BERR_*` nếu cần.
    - PC: thêm tên vào `CpuMap` (`src/common/stm32.py`: `write_names`, `bench_writable`, `forwards`) kèm test bản đồ (`tests/test_stm32_modbus.py`), cập nhật [02 Giao thức](02_GIAO_THUC_MODBUS.md) mục 3. Đổi bố cục không tương thích thì thêm bản đồ mới vào `CPU_MAPS` với tên mới.
    - Mỗi khung thêm khoảng 2 ms (cộng `Delay` nếu có) vào chu kỳ; đo lại bằng `LoopCnt` và chỉnh `di_update_ms`/`break_ms`.
-8. **Bo matrix 8×4**: mỗi đầu vào mang một nguồn, mỗi đầu ra là một chân. Khai báo bo trong `matrix_boards` thay vì từng bit; khi biết bảng bit thật của bo, chỉ cần sửa `registers`/`layout` hoặc số đầu vào/ra trong JSON.
+8. **Bo matrix**: mỗi đầu vào (hàng) mang một nguồn, mỗi đầu ra (cột) là một chân. Khai báo bo trong `matrix_boards` thay vì từng bit; bố cục bit chọn bằng `layout` (`out*8+in` hoặc `in*8+out`, [06](06_CAU_HINH_PROFILE.md)). Nguồn cần bật trước (xung, 5 V logic) khai `Source(enable=…)`.
 
 ## 8. Hành vi khác cần lưu ý
 
@@ -169,30 +167,41 @@ Hiểu đúng ba loại tín hiệu PC ghi xuống:
 | Bản đồ gom nhóm | struct DO 40 / DI 54 word, mảng 64, `DO_IDX(tên)` thay index viết cứng, `DREG_HOLDING_NREGS = 64` | Xong |
 | Bo con | gửi RLMatrix 1–4 (ID 6–9), RLMUX 1–4 (ID 10–13; `USE_MUX3/4 = 1` từ 2026-12-08), bỏ gửi bo switch và lệnh LED HMI khi `Mode = 1`; cờ `USE_*`; `Delay(2)` giữa các khung liên tiếp | Xong |
 | Trạng thái | `BoardErr`, `LoopCnt`, `ModeEcho`, `BootId` (RNG phần cứng) | Xong |
-| FW-13 module đo | `Module_update()` cập nhật `I_AC`/`I_DC`/`U_AC`, `MeasValid`, `Cnt_*`, `BoardErr` bit 9–11. **`MODULE_PLACEHOLDER = 1`: giá trị chuẩn theo `Power`** (bit 0–2 AC 36 V → 3000 mA, U_AC 36,00 V; bit 3–5 AC 22 V → 1700 mA, 22,00 V; bit 6 +27 V → I_DC 1370 mA), **không phải số đo**: P01/P02 PASS trên mạch thật chưa có ý nghĩa. Việc còn lại: viết đọc module trong nhánh `#else` (đã có gợi ý), đặt `MODULE_PLACEHOLDER 0`, chỉnh `settle_ms` của input `module` | **Chờ giao thức module** |
-| FW-15 | Watchdog: mất lệnh PC quá N giây → về an toàn; khởi động không tự bật `Power` bit 7–9 | Chưa làm |
+| FW-13 module đo | **Đã bỏ 2026-12-14**: xóa `Module_update()`, `MODULE_PLACEHOLDER`, `MOD_*_add`, `Meas_*`, bit `BERR_I_AC/I_DC/U_AC` (9–11); DI 13–19 thành `Reserved13…19` (luôn 0, giữ địa chỉ). Mô-đun đo do PC đọc trên bus RS485 riêng | Bỏ (cần nạp lại CPU) |
+| Bỏ HMI (A45) | Khi `Mode ≠ 1` không gọi `HMI_processing()`; đề xuất về an toàn: `Power = 0`, `DOUT = 0`, `DataO4 = 0`, `DAC_val = 0`, `MUX…MUX4 = 0x1F1F`, `Matrix* = 0` (vẫn gửi xuống bo con). Bắt buộc trước khi đấu AC | Người dùng làm |
+| `USE_*` (A45) | Tắt RLMatrix 3, 4 (ID 8, 9) và RLMUX 3, 4 (ID 12, 13) vì không lắp (bớt thời gian chờ mỗi vòng) | Người dùng làm |
+| DAC/ADC (A45) | Phương án 2026-12-16: hàn lại bo CPU (V_ref = 3,3/2; DAC G = 3 → ±4,35 V; VOL1 100k/13k, VOL2 100k/47k), firmware đổi hằng số `1.65`, `/100.0f/3.0f`, H = 7.692 / 2.128, giữ đơn vị 0,01 V ([08](08_DIEU_KHIEN_BO_CON.md) mục 7.4–7.5) | Firmware đã sửa (chưa nạp); người dùng hàn linh kiện |
+| Xung OUT1 | `DataO4` bit 15 = bật, bit 0–14 = tần số; ngắt timer phát xung trên OUT1, vòng ghi `DOUT` bỏ qua bit 0 khi đang phát → không xung đột với `DOUT` bit 5. Rà lại 2026-12-15: TIM2 ngắt 20 kHz (84 MHz / 42 / 100), `Pulse_genneration` đảo chân mỗi `10000/Fre` ngắt → `0xA710` (Fre 10000) cho 10 kHz, 50 %; chỉ ra được 10000/n Hz; cần `DataO5 = 0` (PC không ghi). OUT6 = `DOUT` bit 5 (PA0), ghi mỗi vòng lặp khi encoder tắt (PC không ghi `DataO1/2`). Cả hai cần `Mode = 1` và mức `CD40109_VDD1/VDD2` trên giắc a2/b2 | Firmware đáp ứng; cần cấp VDD (phần cứng) |
+| FW-15 | Watchdog: mất lệnh PC quá N giây → về an toàn; khởi động không tự bật rơ-le | Chưa làm |
 | FW-16 | ADC3, ADC4 gửi mV thay cho 0,01 V | Chưa làm (chờ quyết định) |
 | RLMUX | Bo RLMUX không kiểm `MUX1_val < 32`, `MUX2_val < 32` trước khi tra `Mux_Decoder` (phần mềm PC đã chặn kênh ≥ 32) | Nên sửa ở firmware bo con |
 | Khác | Version/map ID, timestamp mẫu, độ dài chuỗi UART nhận; dọn `DOsize`/`DIsize` cũ | Đề xuất |
 
-Sao lưu firmware: `.backup/PM_STM32_CPUv1.1_*.zip` (mới nhất: `…2026-12-06_08-55-20…restored-module-placeholder.zip`). Thư mục `PM_STM32` chưa có quản lý phiên bản.
+Sao lưu firmware: `.backup/PM_STM32_CPUv1.1_*.zip` (mới nhất: `…2026-12-14_10-26-46…before-remove-module-regs.zip`, trước khi bỏ khối module DI 13–19). Thư mục `PM_STM32` chưa có quản lý phiên bản.
 
 ## 10. Phân bổ tín hiệu giá thử A45 (tóm tắt)
 
-Nguồn chính: `benches/a45/hardware.py` (máy đọc) và `Yeu cau gia thu.md` mục 9 (quyết định, bảng đi dây). Toàn bộ ánh xạ đánh `verified` theo quyết định người dùng 2026-11-25. Tóm tắt:
+Nguồn chính: `benches/a45/hardware.py` (máy đọc) và [09 Phân bổ đấu dây A45](09_PHAN_BO_DAU_DAY_A45.md) cùng file Excel
+`09_DAU_DAY_A45_v2.xlsx` (chốt 2026-12-13, tới chân giắc). Toàn bộ ánh xạ đánh `verified` theo quyết định người dùng. Tóm tắt:
 
-- **RLPW** (ID 3, `Power`, bit `k` → RL`k+1`): bit 0–2 AC 36 V pha A/B/C, bit 3–5 AC 22 V pha A/B/C (output `bits`, liên động 36 V ↔ 22 V, ngắt trước đóng sau), bit 6 +27 V, bit 10 +15 V, bit 11 −15 V; bit 7–9 để trống (HMI tự bật). ±12 V, ±5 V luôn cấp, không qua phần mềm. `Power` là thanh ghi giữ qua các bài (`hold_registers`).
-- **RLMatrix 1–4** (ID 6–9): 13 chân XP1, mỗi chân nối tối đa một nguồn (±3 V, DAC, đất, xung 10 kHz, 27 V, 5 V). Phần mềm **giả định** bit `k = (đầu ra − 1) × 8 + (đầu vào − 1)` (`matrix_boards`); firmware RLMatrix: bit `k` của 32 bit (`reg0` bit 0–15, `reg1` bit 0–15) → RL`k+1`.
-- **RLMUX 1** (ID 10): MUX1 → `ADC3` (9 chân ±9 V), MUX2 → `ADC4` (4 chân mức nhỏ). **RLMUX 2** (ID 11): chọn pha A/B/C đưa vào module đo áp AC. Kênh 31 = hở hết (`safe_state` = `0x1F1F`); kênh ≥ 32 bị phần mềm chặn.
-- **Module đo**: dòng AC, dòng DC (+27 V), áp AC là input `module` (chờ bộ đếm tăng ≥ 2, kiểm bit `MeasValid`). Tần số 3 pha nhập tay.
-- **DAC**: `V_XP1 = −DAC_val × 1,55 mV` (giả định, dải phần mềm ±1,5 V); phải đo hiệu chuẩn rồi sửa `stm32_io.dac.scale/offset`.
+- **RLPW** (ID 3, `Power`, bit `k` → RL`k+1`): bit 0–4 nguồn DC +15, +27, −15, −10,24, +5 V; AC mỗi pha một rơ-le chọn
+  (bit 5, 7, 9: 1 = 36 V, 0 = 22 V) và một rơ-le đóng/cắt (bit 6, 8, 10 → XP1-20, 21, 33); bit 11 trống. `Power` giữ qua
+  các bài (`hold_registers`); 22 V + 5 nguồn DC = `0x055F`.
+- **RLMatrix 1** (ID 6): hàng = nguồn (đất, xung 10 kHz từ OUT1, 5 V từ OUT6), cột = chân XP1 12, 13, 15, 23, 43, 44
+  (`layout='in*8+out'`). **RLMatrix 2** (ID 7): đất cho XP1-40/41/42 ở phần V.
+- **RLMUX 1** (ID 10): phân phối DAC tới 7 chân (`dac_mux`). **RLMUX 2** (ID 11): MUX1 → `ADC0_val` (dải lớn, 10 điểm),
+  MUX2 → `ADC1_val` (dải nhỏ, 3 điểm). Kênh 31 = kênh nghỉ (`0x1F1F`); IN x.32 để trống ([08](08_DIEU_KHIEN_BO_CON.md)
+  mục 6.3); kênh ≥ 32 bị phần mềm chặn.
+- **Đo áp/dòng nguồn**: 16 mô-đun RS485 do PC đọc trên cổng COM thứ hai, không qua CPU. Tần số 3 pha nhập tay.
+- **DAC**: `scale = 0,01`, `offset = 0` danh định (0,01 V/đơn vị), dải ±3 V, `count_min/max = ±435`; hiệu chuẩn sau khi hàn lại bo CPU (mục 9).
+- Không lắp: RLMatrix 3, 4; RLMUX 3, 4 (tắt `USE_*`).
 
 ## 11. Firmware bo con
 
 | Bo | Thư mục (`PM_STM32\`) | `SLAVE_ADDRESS` trong mã hiện tại | Cần đặt cho A45 | Nhận | Hành vi |
 |---|---|---|---|---|---|
-| RLMatrix v1.0 | `RLMatrixv1.0/User` (`Include/main.h`) | `0x06` | **6, 7, 8, 9** (build 4 bản) | `mod_buf_to_write[0..1]` (FC06/FC16 reg 0–1) | Mỗi 1 ms tách 32 bit → 32 chân GPIO RL1–RL32 (`gpio.h`: RL1 = PA3 …); không đọc lại, không báo lỗi |
-| RLMUX v1.0 | `RLMUXv1.0/User` (`Include/main.h`) | `0x02` | **10, 11, 12, 13** (build 4 bản) | reg 0 | `MUX1_val = reg0 & 0xFF`, `MUX2_val = reg0 >> 8`, tra `Mux_Decoder[32][2]` → 16 rơ-le mỗi kênh; **không kiểm < 32**. Lúc cấp điện reg 0 = 0 → **kênh 0 đóng** cho tới khi CPU gửi (vì vậy CPU phải gửi cả RLMUX 3–4: kênh 31 = hở hết) |
+| RLMatrix v1.0 | `RLMatrixv1.0/User` (`Include/main.h`) | `0x07` | **6, 7** (A45 chỉ lắp 2 bo; bản đồ hỗ trợ 6–9) | `mod_buf_to_write[0..1]` (FC06/FC16 reg 0–1) | Mỗi 1 ms tách 32 bit → 32 chân GPIO RL1–RL32 (`gpio.h`: RL1 = PA3 …); không đọc lại, không báo lỗi |
+| RLMUX v1.0 | `RLMUXv1.0/User` (`Include/main.h`) | `0x0B` | **10, 11** (A45 chỉ lắp 2 bo; bản đồ hỗ trợ 10–13) | reg 0 | `MUX1_val = reg0 & 0xFF`, `MUX2_val = reg0 >> 8`, tra `Mux_Decoder[32][2]` → 16 rơ-le mỗi kênh; **không kiểm < 32**. Lúc cấp điện reg 0 = 0 → **kênh 0 đóng** cho tới khi CPU gửi (vì vậy CPU phải gửi mọi RLMUX đang lắp về kênh nghỉ 31) |
 | RLPW v1.0 | `RLPWv1.0/USER` (`Include/main.h`) | `0x03` | 3 (giữ nguyên) | reg 0 | Bit 0–11 → RL1–RL12 (`gpio.h`); bit 12–15 nối chân khác (không dùng) |
 
-Bo con không đọc công tắc ID: mỗi bo phải build một bản với `SLAVE_ADDRESS` riêng (cùng ID thì nhiều bo cùng trả lời một khung → xung đột bus). Cả ba dùng FreeModbus slave 115200 8N1, `REG_HOLDING_NREGS = 128`, không có watchdog hay trạng thái an toàn riêng: rơ-le giữ giá trị ghi cuối cùng (CPU gửi lại mỗi vòng). Chúng không đo gì nên PC chỉ kiểm được đầu ra bằng đo ngược (MUX/ADC, module hoặc đồng hồ).
+Bo con không đọc công tắc ID: người dùng tự đặt `SLAVE_ADDRESS` và nạp cho từng bo (firmware bo con không sửa gì khác); mỗi bo phải build một bản với `SLAVE_ADDRESS` riêng (cùng ID thì nhiều bo cùng trả lời một khung → xung đột bus). Cả ba dùng FreeModbus slave 115200 8N1, `REG_HOLDING_NREGS = 128`, không có watchdog hay trạng thái an toàn riêng: rơ-le giữ giá trị ghi cuối cùng (CPU gửi lại mỗi vòng). Chúng không đo gì nên PC chỉ kiểm được đầu ra bằng đo ngược (MUX/ADC, module hoặc đồng hồ) hoặc LED rơ-le trên bo. Bảng bit → rơ-le → chân giắc từng bo: [08 Điều khiển bo con](08_DIEU_KHIEN_BO_CON.md).

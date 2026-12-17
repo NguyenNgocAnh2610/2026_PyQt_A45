@@ -8,23 +8,31 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QComboBox, QLineEdit, QScrollArea, QSplitter, QTreeWidget,
     QTreeWidgetItem, QProgressBar, QTableWidget, QTableWidgetItem,
-    QHeaderView, QTextBrowser, QFormLayout, QMessageBox, QSizePolicy, QButtonGroup,
+    QHeaderView, QTextBrowser, QFormLayout, QMessageBox, QSizePolicy, QButtonGroup, QCheckBox,
 )
 from PySide6.QtQuickWidgets import QQuickWidget
 
 from src.backend import Backend
-from src.common.config import APP_NAME, ASSETS_DIR
+from src.common.config import APP_NAME, APP_TITLE, ASSETS_DIR
 from src.common.styles import apply_page_style, set_state
 from src.common.testing import Mode, SCENARIOS
 from src.common.profiles import specification_issues
 from src.ui.widgets.connection_bar import ConnectionBar
-from src.ui.widgets.signal_monitor import SignalMonitor
 from src.ui.widgets.navigation_stack import NavigationStack
 from src.ui.widgets.manual_input import ManualInputDialog
+from src.ui.widgets.channel_check import ChannelCheckPage
+from src.ui.widgets.history_page import HistoryPage
+from src.ui.widgets.overview_page import OverviewPage
+from src.ui.widgets.print_page import PrintPage
+from src.ui.widgets.report_dialog import ReportSettingsPanel, export_session
+from src.report import ReportSettings, can_report
+from src.ui.widgets.signal_monitor import SignalMonitor
 from src.common.testing import READY_REAL
+from src.common.models import limit_text
 
 
 STATUS_TEXT = {'PAUSED': 'Tạm dừng'}
+LIMIT_TEXT = {'PASS': 'Trong giới hạn', 'FAIL': 'Ngoài giới hạn'}  # Cột Chi tiết của bảng kết quả.
 
 
 def panel(title):
@@ -43,8 +51,11 @@ def panel(title):
 class MainWindow(QMainWindow):
     closed = Signal()
 
-    def __init__(self, username, parent=None, *, backend=None, profile=None, storage_dir=None, assets_dir=ASSETS_DIR):
+    def __init__(self, username, parent=None, *, backend=None, profile=None, storage_dir=None, assets_dir=ASSETS_DIR,
+                 report_settings=None):
         super().__init__(parent)
+        self.report_settings = report_settings or ReportSettings()
+        self._report_note = ''
         self.setObjectName('workspace')
         self.backend = backend or Backend(profile, username, storage_dir, self)
         self.assets_dir = Path(assets_dir)
@@ -83,26 +94,9 @@ class MainWindow(QMainWindow):
         header.setObjectName('header')
         row = QHBoxLayout(header)
         row.setContentsMargins(18, 8, 18, 8)
-        brand = QVBoxLayout()
-        name = QLabel(self.backend.profile.system['name'])
-        name.setObjectName('brand')
-        brand.addWidget(name)
-        sub = QLabel(self.backend.profile.system.get('subtitle', 'TESTBENCH'))
-        sub.setObjectName('brandSub')
-        brand.addWidget(sub)
-        row.addLayout(brand)
-        heading = QLabel('Không gian kiểm tra')
-        self.page_heading = heading
-        heading.setObjectName('heading')
-        title = QVBoxLayout()
-        title.setSpacing(3)
-        title.addWidget(heading)
-        subtitle = QLabel('Thiết lập phiên · Theo dõi · Kết quả')
-        self.page_subtitle = subtitle
-        subtitle.setObjectName('workspaceSubtitle')
-        title.addWidget(subtitle)
-        row.addSpacing(20)
-        row.addLayout(title)
+        self.app_title = QLabel(APP_TITLE)  # Một dòng, hằng trong src/common/config.py.
+        self.app_title.setObjectName('appTitle')
+        row.addWidget(self.app_title)
         row.addStretch()
         self.mode_badge = QLabel()
         self.mode_badge.setObjectName('simulation')
@@ -127,14 +121,10 @@ class MainWindow(QMainWindow):
         self.nav_buttons = []
         self.navigation = QButtonGroup(self)
         self.navigation.setExclusive(True)
-        self.page_titles = {
-            0: ('Không gian kiểm tra', 'Thiết lập phiên · Theo dõi · Kết quả'),
-            1: ('Cài đặt', 'Cấu hình hệ thống và mô phỏng'),
-            2: ('Tổng quan', 'Không gian tổng quan hệ thống'),
-            3: ('Lịch sử', 'Không gian tra cứu phiên kiểm tra'),
-            4: ('In / Xuất file', 'Không gian báo cáo và xuất dữ liệu'),
-        }
-        for text, page in [('⌂  Tổng quan', 2), ('▣  Kiểm tra', 0), ('◷  Lịch sử', 3),
+        # 0 Kiểm tra, 1 Cài đặt, 2 Tổng quan, 3 Lịch sử, 4 In / Xuất file, 5 Kiểm tra kênh.
+        self.page_indexes = range(6)
+        self.check_page_index = 5
+        for text, page in [('⌂  Tổng quan', 2), ('▣  Kiểm tra', 0), ('⚡  Kiểm tra kênh', 5), ('◷  Lịch sử', 3),
                            ('▤  In / Xuất file', 4), ('⚙  Cài đặt', 1)]:
             button = QPushButton(text)
             button.setCheckable(True)
@@ -157,8 +147,18 @@ class MainWindow(QMainWindow):
         self.pages = NavigationStack()
         self.pages.addWidget(self._workspace())
         self.pages.addWidget(self._settings())
-        for index in (2, 3, 4):
-            self.pages.addWidget(self._placeholder(self.page_titles[index][0]))
+        self.overview = OverviewPage(self.backend, self.report_settings,
+                                     [('▣  Kiểm tra', 0), ('⚡  Kiểm tra kênh', 5), ('◷  Lịch sử', 3),
+                                      ('▤  In / Xuất file', 4)])
+        self.overview.navigate.connect(self._navigate)
+        self.history = HistoryPage(self.backend, self.report_settings)
+        self.print_page = PrintPage(self.report_settings)
+        self.history.pdf_ready.connect(self._show_pdf)
+        self.history.releasing.connect(self.print_page.release)
+        for widget in (self.overview, self.history, self.print_page):  # Index 2, 3, 4.
+            self.pages.addWidget(widget)
+        self.channel_check = ChannelCheckPage(self.backend)
+        self.pages.addWidget(self.channel_check)  # Index 5 (self.check_page_index).
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
         self._navigate(0)
@@ -192,10 +192,17 @@ class MainWindow(QMainWindow):
             fields.addLayout(col, 1)
         content.addLayout(fields)
         actions = QHBoxLayout()
-        self.notice = QLabel('Kết quả MÔ PHỎNG · Các mục chưa đủ đặc tả không được tính PASS')
+        self.notice = QLabel('')  # Only used for a QML load error.
         self.notice.setObjectName('notice')
         self.notice.setWordWrap(True)
         actions.addWidget(self.notice, 1)
+        self.step_check = QCheckBox('Dừng ở mỗi bước')
+        self.step_check.setObjectName('stepModeCheck')
+        self._step_tip = ('Chạy từng bước (chế độ Kiểm tra bằng tay): sau khi đo và đánh giá mỗi bước, giữ nguyên đầu '
+                          'ra để đo kiểm bằng đồng hồ/oxilo; bấm "Bước tiếp" để chạy tiếp, "Đo lại" để đọc lại.')
+        self.step_check.setToolTip(self._step_tip)
+        self.step_check.toggled.connect(self.backend.set_step_mode)
+        actions.addWidget(self.step_check)
         self.start_button = QPushButton('▶  Bắt đầu kiểm tra')
         self.start_button.setObjectName('startButton')
         self.start_button.clicked.connect(self._start)
@@ -205,23 +212,39 @@ class MainWindow(QMainWindow):
         self.new_button = QPushButton('↺  Phiên mới')
         self.new_button.setObjectName('newSessionButton')
         self.new_button.clicked.connect(self._new_session)
-        for button in (self.start_button, self.pause_button, self.new_button):
+        self.power_button = QPushButton('⏻  Ngắt nguồn')
+        self.power_button.setObjectName('powerOffButton')
+        self.power_button.setToolTip('Ghi trạng thái an toàn toàn bộ: nhả mọi rơ-le nguồn và tín hiệu.')
+        self.power_button.clicked.connect(self._power_off)
+        for button in (self.start_button, self.pause_button, self.new_button, self.power_button):
             button.setCursor(Qt.PointingHandCursor)
             actions.addWidget(button)
         content.addLayout(actions)
-        power = QHBoxLayout()
-        self.power_label = QLabel()
-        self.power_label.setObjectName('powerStatus')
-        self.power_label.setWordWrap(True)
-        self.power_label.setToolTip('Trạng thái rơ-le nguồn theo lệnh CPU đã nhận (ACK); không phải số đo.')
-        power.addWidget(self.power_label, 1)
-        self.power_button = QPushButton('⏻  Ngắt nguồn')
-        self.power_button.setObjectName('powerOffButton')
-        self.power_button.setCursor(Qt.PointingHandCursor)
-        self.power_button.setToolTip('Ghi trạng thái an toàn toàn bộ: nhả mọi rơ-le nguồn và tín hiệu.')
-        self.power_button.clicked.connect(self._power_off)
-        power.addWidget(self.power_button)
-        content.addLayout(power)
+        # Step mode: controls inline in the workspace (no separate window).
+        self.step_bar = QFrame()
+        self.step_bar.setObjectName('stepBar')
+        bar = QHBoxLayout(self.step_bar)
+        bar.setContentsMargins(14, 8, 10, 8)
+        bar.setSpacing(10)
+        self.step_label = QLabel()
+        self.step_label.setObjectName('stepLabel')
+        self.step_label.setWordWrap(True)
+        bar.addWidget(self.step_label, 1)
+        self.remeasure_button = QPushButton('↻  Đo lại')
+        self.remeasure_button.setObjectName('remeasureButton')
+        self.remeasure_button.setToolTip('Đọc lại các kênh của bước đang giữ (đầu ra giữ nguyên) và đánh giá lại; '
+                                         'số đo cũ của bước được lưu riêng trong file phiên.')
+        self.remeasure_button.clicked.connect(self.backend.step_remeasure)
+        self.next_button = QPushButton('▶  Bước tiếp')
+        self.next_button.setObjectName('nextStepButton')
+        self.next_button.setToolTip('Chuyển sang bước tiếp theo của bài.')
+        self.next_button.clicked.connect(self.backend.step_next)
+        for button in (self.remeasure_button, self.next_button):
+            button.setCursor(Qt.PointingHandCursor)
+            button.setFocusPolicy(Qt.NoFocus)
+            bar.addWidget(button)
+        self.step_bar.hide()
+        content.addWidget(self.step_bar)
         layout.addWidget(config)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -320,7 +343,10 @@ class MainWindow(QMainWindow):
         result_layout.addWidget(self.result_table, 1)
         save_row = QHBoxLayout()
         save = QPushButton('▣  Lưu lại kết quả')
-        save.clicked.connect(self.backend.save_again)
+        save.setObjectName('saveResults')
+        save.setToolTip('Lưu phiên và tạo biên bản Excel (tùy chọn PDF) khi lượt kiểm tra đã kết thúc.')
+        save.clicked.connect(self._save_results)
+        self.save_button = save
         self.save_label = QLabel()
         self.save_label.setWordWrap(True)
         save_row.addWidget(save)
@@ -328,6 +354,7 @@ class MainWindow(QMainWindow):
         result_layout.addLayout(save_row)
         lower.addWidget(result_box)
         lower.setSizes([340, 560])
+
         right_layout.addWidget(lower, 1)
         upper.addWidget(right)
         upper.setSizes([330, 1000])
@@ -358,50 +385,61 @@ class MainWindow(QMainWindow):
                           'ngắt kết nối hoặc đóng ứng dụng.')
         hardware.setWordWrap(True)
         form.addRow('Phần cứng', hardware)
-        for label, value in [('Cấu hình đang dùng', self.backend.profile.path), ('Lưu phiên mô phỏng', self.backend.store.folder)]:
+        for label, value in [('Cấu hình đang dùng', self.backend.profile.path), ('Thư mục lưu phiên', self.backend.store.folder)]:
             text = QLabel(str(value))
             text.setWordWrap(True)
             text.setTextInteractionFlags(Qt.TextSelectableByMouse)
             form.addRow(label, text)
         layout.addLayout(form)
-        explanation = QTextBrowser()
         issues = [(t, specification_issues(t)) for t in self.backend.profile.tests if specification_issues(t)]
-        explanation.setHtml('<h3>Các mục chưa đủ đặc tả</h3>' + ''.join(f"<p><b>{escape(t['id'] + ' · ' + t['name'])}</b><br>{escape('; '.join(i))}</p>" for t, i in issues)
-            + '<p>Thời gian ổn định, chuẩn bị/kết thúc và tính độc lập của các bài hiện chỉ được mô phỏng. Tự kiểm tra giá thử là bộ demo riêng.</p>')
-        layout.addWidget(explanation, 1)
+        if issues:  # Only shown when the bench folder really has incomplete tests.
+            explanation = QTextBrowser()
+            explanation.setHtml('<h3>Bài kiểm tra thiếu đặc tả</h3>' + ''.join(f"<p><b>{escape(t['id'] + ' · ' + t['name'])}</b><br>{escape('; '.join(i))}</p>" for t, i in issues))
+            layout.addWidget(explanation, 1)
+        else:
+            layout.addStretch(1)
         outer.addWidget(box, 1)
-        return page
+        report_box, report_layout = panel('▤  Biên bản kiểm tra')
+        self.report_panel = ReportSettingsPanel(self.report_settings, self.backend.profile.system['id'],
+                                                self.backend.profile.target.get('name', ''))
+        report_layout.addWidget(self.report_panel)
+        outer.addWidget(report_box)
+        scroll = QScrollArea()  # Cửa sổ thấp: cuộn thay vì ép các ô nhập.
+        scroll.setObjectName('settingsScroll')
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(page)
+        return scroll
 
     def _navigate(self, index):
-        if index not in self.page_titles:
+        if index not in self.page_indexes:
             return
+        if index != self.check_page_index and self.backend.check_active:
+            # Leaving the channel check page: outputs back to the full safe state.
+            self.backend.check_end()
         self.pages.navigate(index)
-        title, subtitle = self.page_titles[index]
-        self.page_heading.setText(title)
-        self.page_subtitle.setText(subtitle)
         for button, page in self.nav_buttons:
             button.setChecked(page == index)
 
-    def _placeholder(self, title):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 24, 24, 24)
-        box, content = panel('')
-        content.setContentsMargins(32, 32, 32, 32)
-        content.addStretch()
-        for text, name in [
-            ('KHÔNG GIAN LÀM VIỆC', 'placeholderEyebrow'),
-            (title, 'placeholderTitle'),
-            ('Giao diện chi tiết sẽ được bổ sung ở bước tiếp theo.', 'placeholderHint'),
-        ]:
-            label = QLabel(text)
-            label.setObjectName(name)
-            label.setAlignment(Qt.AlignCenter)
-            label.setWordWrap(True)
-            content.addWidget(label)
-        content.addStretch()
-        layout.addWidget(box)
-        return page
+    def _save_results(self):
+        """Lưu phiên; khi lượt đã kết thúc (không phải tự kiểm tra) hỏi thông tin rồi tạo biên bản Excel/PDF."""
+        b = self.backend
+        b.save_again()
+        ok, reason = can_report(b.session)
+        if not ok:
+            self._report_note = reason if b.session else ''
+            self.refresh()
+            return
+        paths, error = export_session(self, b, b.session, self.report_settings)
+        if error:
+            self._notify('Biên bản', error)
+        if paths:
+            self._report_note = 'Biên bản: ' + ', '.join(p.name for p in paths)
+        self.refresh()
+
+    def _show_pdf(self, path):
+        self._navigate(4)
+        self.print_page.open_file(path)
 
     def _clock(self):
         self.time_label.setText(QDateTime.currentDateTime().toString('HH:mm:ss\ndd/MM/yyyy'))
@@ -417,6 +455,9 @@ class MainWindow(QMainWindow):
         if self.backend.mode != Mode.SELF and not self.serial_edit.text().strip():
             self._notify('Chưa nhập số serial', 'Vui lòng nhập số serial của khối trước khi bắt đầu kiểm tra.')
             self.serial_edit.setFocus()
+            return
+        if self.backend.check_active:
+            self._notify('Đang kiểm tra kênh', 'Kết thúc kiểm tra kênh (trang "Kiểm tra kênh") trước khi chạy bài.')
             return
         if not self.backend.can_start:
             self._notify('Giá thử chưa sẵn sàng',
@@ -454,6 +495,33 @@ class MainWindow(QMainWindow):
                 self._notify('Chưa thể tiếp tục', self.backend.message)
         else:
             self.backend.pause()
+
+    def _update_step_bar(self):
+        """Step-mode bar: shown while the option is on or a step-mode run is busy."""
+        b = self.backend
+        running = b.busy and b.step_run
+        self.step_bar.setVisible(running or (b.step_mode and b.step_allowed))
+        usable = running and not b.stopping and not b.pause_requested
+        self.next_button.setEnabled(usable and b.step_holding)
+        self.remeasure_button.setEnabled(usable and b.step_holding)
+        snap = b.step_snapshot() if running else None
+        if snap is None:
+            text, state = 'Chạy từng bước: sau mỗi bước đã đo, đầu ra giữ nguyên tới khi bấm "Bước tiếp".', 'idle'
+        else:
+            where = f"{snap['test_id']} · bước {snap['index']}/{snap['total']} · {snap['title']}"
+            if snap['holding']:
+                statuses = [r['status'] for r in snap['readings']]
+                verdict = (' · FAIL' if 'FAIL' in statuses else ' · PASS' if statuses and set(statuses) == {'PASS'}
+                           else '')
+                text, state = f'{where} — ĐANG GIỮ BƯỚC{verdict}', 'paused'
+            elif snap['remaining'] is not None:
+                text, state = f"{where} — chờ ổn định {snap['remaining']:.1f} s", 'running'
+            else:
+                text, state = f'{where} — đang chạy', 'running'
+        if self.step_label.text() != text:
+            self.step_label.setText(text)
+        if self.step_bar.property('state') != state:
+            set_state(self.step_bar, state)
 
     def _manual_input_changed(self):
         request = self.backend.manual_request
@@ -526,10 +594,17 @@ class MainWindow(QMainWindow):
         if self.related_combo.currentIndex() == 0:
             test = b.test if b.busy else None
         related = {c['signal'] for s in test['steps'] for c in s['checks'] + s['actions']} if test else set()
-        model.refresh(b.samples, related)
+        # Reference values shown on cards not yet measured: the running test, else the selected one.
+        shown = b.test if b.busy and b.test else next((t for t in b.tests if t['id'] == b.selected_id), None)
+        nominals = {}
+        for check in (c for s in (shown or {}).get('steps', []) for c in s['checks']):
+            text = limit_text(check.get('nominal'), check.get('tolerance'), check.get('unit', ''))
+            if text and text not in nominals.setdefault(check['signal'], []):
+                nominals[check['signal']].append(text)
+        model.refresh(b.samples, related, {sid: ' / '.join(texts) for sid, texts in nominals.items()})
         root = self.qml.rootObject()
         if root is not None:
-            count = sum(s['id'] not in model.pinned
+            count = sum(s['id'] not in model.pinned and s['id'] not in model.hidden
                         and (model.filter_group == 'Tất cả' or s['group'] == model.filter_group)
                         and (not model.only_related or s['id'] in related)
                         for s in b.profile.signals)
@@ -570,17 +645,21 @@ class MainWindow(QMainWindow):
             set_state(self.pause_button, pause[1])
         self.pause_button.setEnabled(pause[2])
         self.pause_button.setToolTip(pause[3])
+        # Manual mode only; automatic/self-test runs never hold (shown unticked).
+        self.step_check.setEnabled(not b.busy and b.step_allowed)
+        self.step_check.setToolTip(self._step_tip if b.step_allowed else
+                                   'Chỉ dùng ở chế độ Kiểm tra bằng tay; tự động và tự kiểm tra chạy hết lượt không dừng.')
+        shown = b.step_mode and b.step_allowed
+        if self.step_check.isChecked() != shown:
+            self.step_check.blockSignals(True)
+            self.step_check.setChecked(shown)
+            self.step_check.blockSignals(False)
+        self._update_step_bar()
         banner = 'paused' if b.paused or b.pause_requested else 'running' if b.busy else 'idle'
         if self.running_label.property('state') != banner:
             set_state(self.running_label, banner)
         self.new_button.setEnabled(not b.busy and not b.store.busy)
         rows = getattr(b, 'power_status', [])
-        ready = getattr(b, 'power_ready', False)
-        text = (('Nguồn (đủ cho bài đo)' if ready else 'Nguồn') + ' · lệnh CPU đã nhận: '
-                + ' · '.join(f'{label.replace("Lệnh nguồn ", "")}: {state}' for label, state in rows)) if rows else ''
-        if self.power_label.text() != text:
-            self.power_label.setText(text)
-        self.power_label.setVisible(bool(rows))
         self.power_button.setVisible(bool(rows))
         self.power_button.setEnabled(bool(getattr(b, 'can_power_off', False)))
         self.mode_combo.setEnabled(not b.busy and b.session is None)
@@ -592,7 +671,7 @@ class MainWindow(QMainWindow):
         self.mode_combo.blockSignals(True)
         self.mode_combo.setCurrentText(b.mode.value)
         self.mode_combo.blockSignals(False)
-        self.save_label.setText(b.store.status)
+        self.save_label.setText(' · '.join(t for t in (b.store.status, self._report_note) if t))
         errors = (b.connection if b.connection.startswith('Lỗi') else '',
                   b.store.status if b.store.status.startswith('Lỗi lưu') else '')
         for title, error, previous in zip(('Lỗi kết nối', 'Không lưu được kết quả'), errors, self._error_state):
@@ -643,8 +722,6 @@ class MainWindow(QMainWindow):
                 self._details_html = html
         self._filter_signals()
         self._render_results()
-        if b.recovered:
-            self.notice.setText(f'Phát hiện {len(b.recovered)} phiên gián đoạn; không tự tiếp tục. Kết quả hiện tại là MÔ PHỎNG.')
 
     def _render_results(self):
         b = self.backend
@@ -655,10 +732,14 @@ class MainWindow(QMainWindow):
         self._table_signature = signature
         rows = []
         for i, attempt in enumerate(attempts, 1):
-            rows.append([f"Lần {i} · {attempt['test_id']}", '—', '—', STATUS_TEXT.get(attempt['status'], attempt['status']),attempt['reason'] or ('Đã xác nhận kết thúc' if attempt['cleanup_confirmed'] else 'Chưa xác nhận kết thúc')])
+            # Chi tiết: PASS/FAIL only say "Trong/Ngoài giới hạn" (user 2026-12-14); other states keep the reason.
+            detail = LIMIT_TEXT.get(attempt['status']) or attempt['reason'] or (
+                '' if attempt['status'] == 'Đang chạy' else
+                'Đã về an toàn' if attempt['cleanup_confirmed'] else 'Không xác nhận được về an toàn')
+            rows.append([f"Lần {i} · {attempt['test_id']}", '—', '—', STATUS_TEXT.get(attempt['status'], attempt['status']), detail])
             for m in attempt['measurements']:
-                limit = 'Chưa chốt' if m['nominal'] is None or m['tolerance'] is None else f"{m['nominal']:g} ± {m['tolerance']:g} {m['unit']}"
-                rows.append([f"{i}/{m['step_id']} · {b.definitions[m['signal']]['label']}", f"{m['value']:g} {m['unit']}" if m['value'] is not None else '—', limit, m['status'], m['reason']])
+                limit = '—' if m['nominal'] is None or m['tolerance'] is None else f"{m['nominal']:g} ± {m['tolerance']:g} {m['unit']}"
+                rows.append([f"{i}/{m['step_id']} · {b.definitions[m['signal']]['label']}", f"{m['value']:g} {m['unit']}" if m['value'] is not None else '—', limit, m['status'], LIMIT_TEXT.get(m['status']) or m['reason']])
         self.result_table.setRowCount(len(rows))
         for r, row in enumerate(rows):
             for c, value in enumerate(row):

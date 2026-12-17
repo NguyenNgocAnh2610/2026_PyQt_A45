@@ -4,7 +4,7 @@ import struct
 
 from PySide6.QtSerialBus import QModbusDataUnit
 
-from src.common.stm32 import DEFAULT_CPU_MAP
+from src.common.stm32 import DEFAULT_CPU_MAP, MUX_REGISTERS
 
 
 def register_words(values):
@@ -109,11 +109,17 @@ class Stm32IoMap:
     - ``pin``: one bench pin wired to a signal-relay matrix board. Each matrix
       input carries a ready-made source (fixed level, ground, DAC, pulse). The
       pin is connected to at most one input at a time; ``None`` leaves it open.
+      A source may need an ``enable`` output on (pulse generator, logic level).
+      The DAC may instead reach pins through one RLMUX tree (``dac_mux``): its
+      route is a MUX channel, one pin at a time (``entry['dac']['kind'] == 'mux'``).
+
+    ``selectors``: (selector, switch) bit outputs; the selector (e.g. 36/22 V)
+    only changes while the switch is open (``phases`` orders the writes).
 
     Input kinds read over FC03: ``adc`` (CPU ADC behind a MUX channel),
-    ``module`` (reading an external meter sends to the CPU, with a validity
-    bit and an update counter; optionally behind a MUX channel), ``link``.
-    ``manual`` inputs are entered by the operator.
+    ``link``. ``meter``/``meter_link``: meters on the PC's own RS485 bus
+    (``meter_value``). ``manual`` inputs are entered by the operator
+    (``ask=False``: never asked, nominal recorded).
 
     Several MUX registers (one per RLMUX board) may exist: an input names its
     board with ``mux_register`` (default: the first). Measuring selects that
@@ -141,11 +147,27 @@ class Stm32IoMap:
         # Break-before-make: opened relays must be executed by the MCU loop
         # before new ones close (never two sources on one pin / AC 36+22 V).
         self.break_ms = io.get('break_ms', self.di_update_ms)
+        # Wait between the writes of a pure selector change (open the switch →
+        # change the selector → close): may be shorter than break_ms, still
+        # longer than one CPU loop (each stage must reach the relay board).
+        self.selector_break_ms = io.get('selector_break_ms', self.break_ms)
         self.dac = io.get('dac')
         self.interlocks = [list(group) for group in io.get('interlocks', [])]
+        self.selectors = [tuple(pair) for pair in io.get('selectors', [])]
         self.inputs = io['inputs']
+        self.sources = io.get('sources', {})
         self.outputs = dict(io.get('outputs', {}))
         self.outputs.update(self._matrix_pins(io))
+        self.dac_mux = io.get('dac_mux')
+        self.dac_mux_address = None
+        if self.dac_mux:
+            self.dac_mux_address = self.address(self.dac_mux['register'])
+            for sid, channel in self.dac_mux['pins'].items():
+                route = dict(kind='mux', register=self.dac_mux['register'], bank=self.dac_mux.get('bank', 0),
+                             channel=channel)
+                entry = self.outputs.get(sid) or dict(kind='pin', levels=[], dac=None, status=self.dac_mux['status'],
+                                                      board=None)
+                self.outputs[sid] = dict(entry, dac=route)
         self._boards = {board['id']: board for board in io.get('matrix_boards', [])}
         base = {**io['safe_state'], **io['session']}
         self._base = {self.address(name): value for name, value in base.items()}
@@ -162,20 +184,24 @@ class Stm32IoMap:
         sources = io.get('sources', {})
         pins = {}
         for board in io.get('matrix_boards', []):
-            inputs = board['size']['inputs']
+            inputs, outputs = board['size']['inputs'], board['size']['outputs']
             for output, sid in board['outputs'].items():
                 entry = dict(kind='pin', levels=[], dac=None, status=board['status'],
                              board=board['id'], output=int(output))
                 if board['status'] == 'unsupported':
                     entry['reason'] = board['reason']
                 for number, name in board['inputs'].items():
-                    index = (int(output) - 1) * inputs + int(number) - 1  # layout "out*N+in"
+                    if board.get('layout', 'out*8+in') == 'in*8+out':  # Sources on rows, pins on columns.
+                        index = (int(number) - 1) * outputs + int(output) - 1
+                    else:  # Sources on columns, pins on rows.
+                        index = (int(output) - 1) * inputs + int(number) - 1
                     point = dict(register=board['registers'][index // 16], bit=index % 16, source=name,
                                  input=int(number))
                     if sources[name].get('dac'):
                         entry['dac'] = point
                     else:
-                        entry['levels'].append(dict(point, value=sources[name]['value']))
+                        entry['levels'].append(dict(point, value=sources[name]['value'],
+                                                    enable=sources[name].get('enable')))
                 pins[sid] = entry
         return pins
 
@@ -192,8 +218,14 @@ class Stm32IoMap:
         if entry.get('kind') == 'bit':
             return [(entry['register'], bit) for bit in cls.bits(entry)]
         if entry.get('kind') == 'pin':
-            return [(p['register'], p['bit']) for p in entry['levels'] + ([entry['dac']] if entry['dac'] else [])]
+            return [(p['register'], p['bit']) for p in entry['levels'] + cls._matrix_dac(entry)]
         return []
+
+    @staticmethod
+    def _matrix_dac(entry):
+        """[DAC matrix contact] of a pin, empty when the DAC comes through a MUX."""
+        dac = entry.get('dac')
+        return [dac] if dac is not None and dac.get('kind') != 'mux' else []
 
     def safe_image(self):
         """Session registers (Mode=1 …) plus every owned output switched off."""
@@ -238,6 +270,28 @@ class Stm32IoMap:
     def _is_set(self, image, point):
         return image.get(self.address(point['register']), 0) >> point['bit'] & 1
 
+    def _route_mask(self):
+        return ((1 << self.mux_bank_bits) - 1) << (self.dac_mux.get('bank', 0) * self.mux_bank_bits)
+
+    def dac_mux_channel(self, image):
+        """Channel the DAC MUX selects in ``image`` (idle = no pin)."""
+        word = image.get(self.dac_mux_address, self.mux_word())
+        return (word >> (self.dac_mux.get('bank', 0) * self.mux_bank_bits)) & ((1 << self.mux_bank_bits) - 1)
+
+    def _set_dac_channel(self, image, channel):
+        shift = self.dac_mux.get('bank', 0) * self.mux_bank_bits
+        word = image.get(self.dac_mux_address, self.mux_word())
+        image[self.dac_mux_address] = (word & ~self._route_mask() & 0xFFFF) | channel << shift
+
+    def _dac_on(self, image, entry):
+        """True when ``entry``'s DAC route (matrix contact or MUX channel) is closed."""
+        dac = entry.get('dac')
+        if dac is None:
+            return False
+        if dac.get('kind') == 'mux':
+            return self.dac_mux_channel(image) == dac['channel']
+        return bool(self._is_set(image, dac))
+
     def _set(self, image, register, bit, on):
         address = self.address(register)
         word = image.get(address, 0)
@@ -270,6 +324,8 @@ class Stm32IoMap:
                 continue
             for register, bit in self.points(entry):  # One source per pin: release all first.
                 self._set(image, register, bit, False)
+            if self._dac_on(image, entry) and entry['dac'].get('kind') == 'mux':
+                self._set_dac_channel(image, self.mux_idle)
             if value is None:
                 continue  # Open circuit.
             level = next((p for p in entry['levels'] if math.isclose(p['value'], value, abs_tol=1e-9)), None)
@@ -282,17 +338,62 @@ class Stm32IoMap:
             dac = self.address(self.dac['register'])
             for other_sid, other in self.outputs.items():
                 if (other_sid != sid and other.get('kind') == 'pin' and other.get('dac')
-                        and other['status'] != 'unsupported' and self._is_set(image, other['dac'])
-                        and image.get(dac, 0) != word):
-                    raise ValueError(f'{sid} và {other_sid} cần hai mức khác nhau trên cùng một DAC.')
-            self._set(image, entry['dac']['register'], entry['dac']['bit'], True)
+                        and other['status'] != 'unsupported' and self._dac_on(image, other)):
+                    if entry['dac'].get('kind') == 'mux' and other['dac'].get('kind') == 'mux':
+                        raise ValueError(f'{sid}: DAC đang nối {other_sid}; nhả {other_sid} (null) trước.')
+                    if image.get(dac, 0) != word:
+                        raise ValueError(f'{sid} và {other_sid} cần hai mức khác nhau trên cùng một DAC.')
+            if entry['dac'].get('kind') == 'mux':
+                self._set_dac_channel(image, entry['dac']['channel'])
+            else:
+                self._set(image, entry['dac']['register'], entry['dac']['bit'], True)
             image[dac] = word
         for group in self.interlocks:
             active = [sid for sid in group if sid in self.outputs
                       and any(self._is_set(image, dict(register=r, bit=b)) for r, b in self.points(self.outputs[sid]))]
             if len(active) > 1:
                 raise ValueError('Liên động: không được bật đồng thời ' + ' và '.join(active) + '.')
+        for sid, entry in self.outputs.items():  # Sources that need their generator/output enabled.
+            if entry.get('kind') != 'pin' or entry['status'] == 'unsupported':
+                continue
+            for level in entry['levels']:
+                need = level.get('enable')
+                if need and self._is_set(image, level) and not self._output_on(image, need):
+                    raise ValueError(f"{sid}: nguồn {level['source']} cần bật {need} trước khi nối vào chân.")
         return image
+
+    def output_on(self, image, sid):
+        """True when every relay of bit output ``sid`` is closed in ``image``."""
+        return self._output_on(image, sid)
+
+    def _output_on(self, image, sid):
+        entry = self.outputs.get(sid)
+        return bool(entry) and entry.get('kind') == 'bit' and all(
+            self._is_set(image, dict(register=entry['register'], bit=bit)) for bit in self.bits(entry))
+
+    def break_wait(self, old, new):
+        """Milliseconds to wait between the write phases of ``old`` → ``new``:
+        ``selector_break_ms`` when only ``selectors`` pairs change (e.g. AC
+        36 → 22 V), otherwise ``break_ms``."""
+        if old is None or not self.selectors:
+            return self.break_ms
+        allowed = {}
+        for pair in self.selectors:
+            for sid in pair:
+                if sid in self.outputs:
+                    address, mask, _ = self._bit_word({}, sid)
+                    allowed[address] = allowed.get(address, 0) | mask
+        for address in set(old) | set(new):
+            if (old.get(address, 0) ^ new.get(address, 0)) & ~allowed.get(address, 0) & 0xFFFF:
+                return self.break_ms
+        return self.selector_break_ms
+
+    def _bit_word(self, image, sid):
+        """{address: bits of output ``sid`` set in ``image``}."""
+        entry = self.outputs[sid]
+        address = self.address(entry['register'])
+        mask = sum(1 << bit for bit in self.bits(entry))
+        return address, mask, image.get(address, 0) & mask
 
     def writes(self, old, new):
         """Changed words of ``new`` as contiguous (address, words) runs.
@@ -310,20 +411,59 @@ class Stm32IoMap:
         return [(address, stm32_write_words(address, words, self.write_count)) for address, words in runs]
 
     def phases(self, old, new):
-        """Break-before-make: ``[opened, new]`` when relays both open and close.
+        """Break-before-make: ``[opened, (selected,) new]``.
 
-        The runner waits ``break_ms`` after the opening write before closing,
-        so the MCU never drives an old and a new source together.
+        - ``opened``: relays that stay closed in both images, every other one
+          open; the DAC MUX idle if it moves to another pin; the switch of a
+          ``selectors`` pair open (its selector kept) when the selector changes.
+        - ``selected``: only when a selector changes: the new selector with
+          its switch still open.
+        The runner waits ``break_ms`` after each write but the last, so the MCU
+        never drives an old and a new source together and never switches a
+        selector under load. A pure opening (nothing closes) stays one write.
         """
         if old is None:
             return [new]
+        relays = self.relay_registers & set(new)
         opened = dict(old)
-        for address in self.relay_registers & set(new):
+        for address in relays:
             opened[address] = old.get(address, 0) & new[address]
-        closes = any(new[a] & ~opened.get(a, 0) for a in self.relay_registers & set(new))
-        if opened == old or not closes:
+        dac_moves = False
+        if self.dac_mux and self.dac_mux_address in new:
+            before, after = self.dac_mux_channel(old), self.dac_mux_channel(new)
+            if before != after:
+                self._set_dac_channel(opened, self.mux_idle)
+                dac_moves = after != self.mux_idle
+        changing = []
+        for selector, switch in self.selectors:
+            if selector not in self.outputs or switch not in self.outputs:
+                continue
+            address, mask, before = self._bit_word(old, selector)
+            if before == self._bit_word(new, selector)[2]:
+                continue
+            changing.append(selector)
+            opened[address] = (opened.get(address, 0) & ~mask & 0xFFFF) | before  # Selector unchanged yet.
+            sw_address, sw_mask, _ = self._bit_word(old, switch)
+            opened[sw_address] = opened.get(sw_address, 0) & ~sw_mask & 0xFFFF  # Switch open first.
+        stages = [opened]
+        if changing:
+            selected = dict(opened)
+            for selector in changing:
+                address, mask, after = self._bit_word(new, selector)
+                selected[address] = (selected.get(address, 0) & ~mask & 0xFFFF) | after
+            stages.append(selected)
+        stages.append(new)
+        result, previous = [], old
+        for stage in stages:
+            if stage != previous:
+                result.append(stage)
+                previous = stage
+        if not result:
             return [new]
-        return [opened, new]
+        closes = dac_moves or any(new[a] & ~opened.get(a, 0) for a in relays)
+        if not changing and (len(result) == 1 or not closes):
+            return [new]
+        return result
 
     def unsupported(self, actions=(), signals=()):
         reasons = []
@@ -351,10 +491,13 @@ class Stm32IoMap:
                 continue
             note(f'{sid} ({entry["status"]})', entry['status'])
             if entry.get('kind') == 'pin':
-                board = self._boards.get(entry['board'], {})
-                note(f'bo matrix {entry["board"]} ({board.get("status")})', board.get('status'))
+                if entry.get('board') is not None:
+                    board = self._boards.get(entry['board'], {})
+                    note(f'bo matrix {entry["board"]} ({board.get("status")})', board.get('status'))
                 if entry.get('dac') is not None and self.dac is not None:
                     note(f'DAC ({self.dac.get("status")})', self.dac.get('status'))
+                    if entry['dac'].get('kind') == 'mux':
+                        note(f'MUX DAC ({self.dac_mux.get("status")})', self.dac_mux.get('status'))
         for sid in dict.fromkeys(signals):
             entry = self.inputs.get(sid)
             if entry is not None and entry.get('kind') != 'manual':
@@ -381,7 +524,11 @@ class Stm32IoMap:
     def bad_mux_channel(self, address, values):
         """(word, channel) of the first MUX word in a write that selects a
         channel the RLMUX firmware would index out of range; None if safe."""
-        for mux in self.mux_addresses.values():
+        # Every MUX register of the CPU map, used by this bench or not: a raw
+        # diagnostic write may still reach an RLMUX board.
+        muxes = set(self.mux_addresses.values()) | {
+            self.cpu_map.write_index(name) for name in MUX_REGISTERS if name in self.cpu_map.write_names}
+        for mux in sorted(muxes):
             if address <= mux < address + len(values):
                 word = values[mux - address]
                 bad = [c for c in self.mux_channels(word) if c >= self.mux_channel_count]
@@ -390,10 +537,13 @@ class Stm32IoMap:
         return None
 
     def mux_select(self, image, register, word):
-        """Image with ``register`` = ``word`` and every other MUX register idle."""
+        """Image with ``register`` = ``word`` and every other measuring MUX
+        register idle; the DAC MUX (``dac_mux``) keeps its route."""
         target = dict(image)
         idle = self.mux_word()
         for name, address in self.mux_addresses.items():
+            if address == self.dac_mux_address:
+                continue
             target[address] = word if name == register else idle
         return target
 
@@ -402,29 +552,59 @@ class Stm32IoMap:
         groups = {}
         for sid in signals:
             entry = self._input(sid)
-            if entry['kind'] not in ('adc', 'link', 'module'):
-                raise ValueError(f'{sid}: kiểu đo {entry["kind"]} không đọc qua FC03 thường.')
+            if entry['kind'] not in ('adc', 'link'):
+                raise ValueError(f'{sid}: kiểu đo {entry["kind"]} không đọc qua FC03 của CPU.')
             key = None
-            if entry['kind'] in ('adc', 'module') and entry.get('mux') is not None:
+            if entry['kind'] == 'adc' and entry.get('mux') is not None:
                 key = (self.mux_register_of(entry), self.mux_word(entry))
             groups.setdefault(key, []).append(sid)
         return list(groups.items())
 
-    def modules(self, signals):
-        """Inputs among ``signals`` read from an external meter (``module``)."""
-        return [sid for sid in signals if self._input(sid).get('kind') == 'module']
+    def meters(self, signals):
+        """Inputs among ``signals`` read by the PC from its own RS485 meter bus."""
+        return [sid for sid in signals if self._input(sid).get('kind') in ('meter', 'meter_link')]
 
-    def module_ready(self, words, base, sid):
-        """(fresh, valid) of a module input: its update counter advanced by at
-        least two since ``base`` (a full meter reading after the selection)
-        and its validity bit is set."""
+    def meter_addresses(self):
+        """{meter input: slave address} of every meter fitted on the PC bus."""
+        return {sid: entry['address'] for sid, entry in self.inputs.items()
+                if entry.get('kind') == 'meter' and entry['status'] != 'unsupported'
+                and entry.get('installed', True)}
+
+    def meter_absent(self, sid):
+        """True for a meter declared ``installed=False`` and for the bus
+        self-test (``meter_link``) when no meter is fitted: such inputs are
+        never read; checks of them record their nominal value."""
+        entry = self.inputs.get(sid) or {}
+        if entry.get('kind') == 'meter':
+            return not entry.get('installed', True)
+        if entry.get('kind') == 'meter_link':
+            return not self.meter_addresses()
+        return False
+
+    def nominal_source(self, sid):
+        """Why ``sid`` is never measured and its checks record the nominal
+        value: 'meter-absent' (meter not fitted), 'manual-fixed' (manual entry
+        declared ``ask=False``), or None (measured or asked)."""
+        entry = self.inputs.get(sid) or {}
+        if self.meter_absent(sid):
+            return 'meter-absent'
+        if entry.get('kind') == 'manual' and not entry.get('ask', True):
+            return 'manual-fixed'
+        return None
+
+    def meter_value(self, sid, raw):
+        """Physical value of one meter register word."""
         entry = self._input(sid)
-        counter = words[self.cpu_map.read_index(entry['counter'])]
-        valid = words[self.cpu_map.read_index(entry.get('valid_register', 'MeasValid'))] >> entry['valid_bit'] & 1
-        return ((counter - base.get(sid, counter)) & 0xFFFF) >= 2, bool(valid)
+        value = decode_int16(raw) if entry.get('signed', True) else raw
+        return round(value * entry['scale'] + entry.get('offset', 0), 9)
 
-    def module_counter(self, words, sid):
-        return words[self.cpu_map.read_index(self._input(sid)['counter'])]
+    def encode_meter(self, sid, value):
+        """Inverse of meter_value, saturating. Simulator use only."""
+        entry = self._input(sid)
+        count = round((value - entry.get('offset', 0)) / entry['scale'])
+        if entry.get('signed', True):
+            return encode_int16(max(-32768, min(32767, count)))
+        return max(0, min(0xFFFF, count))
 
     def decode(self, words, sid):
         """Physical value from a DI snapshot (index 0 = Null)."""
@@ -460,7 +640,7 @@ class Stm32IoMap:
                     active[sid] = None  # Only some phases closed: abnormal, matches nothing.
                 continue
             closed = [p for p in entry['levels'] if self._is_set(image, p)]
-            dac_on = entry['dac'] is not None and self._is_set(image, entry['dac'])
+            dac_on = self._dac_on(image, entry)
             if len(closed) + dac_on > 1:
                 active[sid] = None
             elif closed:

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEd
 
 
 def _number(text):
-    text = text.strip().replace(',', '.')
+    text = text.strip()  # Dấu chấm thập phân; '1,5' bị từ chối.
     if not text:
         return None
     value = float(text)  # ValueError for non-numbers.
@@ -17,7 +17,7 @@ def _number(text):
 
 class ManualInputDialog(QDialog):
     """One field per requested signal. Empty = record the nominal value,
-    labelled "mặc định, chưa đo" by the backend; closing the dialog does the
+    (quality "default" in the session record); closing the dialog does the
     same. The dialog never decides PASS/FAIL."""
     submitted = Signal(str, object)  # token, {signal: float | None}
 
@@ -32,8 +32,7 @@ class ManualInputDialog(QDialog):
         title = QLabel(request['title'])
         title.setWordWrap(True)
         layout.addWidget(title)
-        hint = QLabel('Đo trên thiết bị ngoài (oxilo) rồi nhập. Để trống: ghi giá trị chuẩn, '
-                      'kết quả ghi rõ "mặc định, chưa đo".')
+        hint = QLabel('Đo trên thiết bị ngoài (oxilo) rồi nhập. Để trống: ghi giá trị chuẩn.')
         hint.setWordWrap(True)
         hint.setProperty('role', 'hint')
         layout.addWidget(hint)
@@ -73,7 +72,7 @@ class ManualInputDialog(QDialog):
             try:
                 values[sid] = _number(edit.text())
             except ValueError:
-                self.error.setText(f'Giá trị "{edit.text()}" không phải số.')
+                self.error.setText(f'Giá trị "{edit.text()}" không phải số (dùng dấu chấm thập phân, ví dụ 1.5).')
                 edit.setFocus()
                 return
         self._send(values)

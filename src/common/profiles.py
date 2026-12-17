@@ -85,7 +85,9 @@ def _keys(item, allowed, where):
 
 TEST_KEYS = {"id", "name", "group", "source", "power", "stop_on_fail", "preparation", "cleanup", "independence",
              "dependencies", "issues", "notes", "steps"}
-STEP_KEYS = {"title", "set", "check", "capability", "wait_ms", "timing_basis", "issues"}
+STEP_KEYS = {"title", "set", "check", "capability", "wait_ms", "timing_basis", "issues", "meter"}
+# Step ``meter``: how the PC reads its RS485 meters in this step.
+METER_KEYS = {"settle_ms", "window_ms", "reduce", "rounds"}
 CHECK_KEYS = {"signal", "nominal", "tolerance", "absolute", "basis"}
 
 
@@ -188,18 +190,31 @@ def validate_profile(profile):
 
 def _validate_profile(profile):
     system, target, hardware = profile.system, profile.target, profile.hardware
-    # Presentation metadata for a separate acquisition source, not bench signals.
+    # "Quan sát tín hiệu": waveforms drawn from their declaration (Monitor), not bench signals.
     channels = system.get('monitor_channels', [])
     _require(isinstance(channels, list) and len(channels) <= MAX_MONITOR_CHANNELS,
              'monitor_channels', f'Chỉ chọn tối đa {MAX_MONITOR_CHANNELS} kênh quan trọng')
+    establish = {t.get('id') for t in target.get('tests', []) if isinstance(t, dict) and t.get('power') == 'establish'}
     channel_ids = set()
     for channel in channels:
         _require(isinstance(channel, dict), 'monitor_channels', 'Kênh phải là object')
         _require(all(isinstance(channel.get(k), str) and channel[k].strip()
                      for k in ('id', 'label', 'unit')), 'monitor_channels', 'Thiếu id/label/unit')
-        _require(channel.get('kind') in ('analog', 'pwm'), 'monitor_channels', 'Chỉ hỗ trợ analog/pwm')
-        _require(channel['id'] not in channel_ids, 'monitor_channels', 'ID kênh trùng')
-        channel_ids.add(channel['id'])
+        cid = channel['id']
+        _require(channel.get('kind') in ('ac3', 'pwm'), cid, 'kind phải là ac3 hoặc pwm')
+        _require(cid not in channel_ids, 'monitor_channels', 'ID kênh trùng')
+        channel_ids.add(cid)
+        _require(channel.get('after') == 'self_test' or channel.get('after') in establish, cid,
+                 "after phải là 'self_test' hoặc ID bài power: establish")
+        _require(_number(channel.get('frequency_hz')) and channel['frequency_hz'] > 0, cid, 'frequency_hz phải > 0')
+        if channel['kind'] == 'ac3':
+            levels = channel.get('levels')
+            _require(isinstance(levels, list) and levels and all(_number(v) and v > 0 for v in levels), cid,
+                     'levels phải là danh sách mức hiệu dụng > 0')
+        else:
+            _require(_number(channel.get('amplitude')) and channel['amplitude'] > 0, cid, 'amplitude phải > 0')
+            _require(_number(channel.get('duty_percent')) and 0 < channel['duty_percent'] < 100, cid,
+                     'duty_percent phải trong (0, 100)')
     for doc, label in ((system, "system"), (target, "target")):
         _require(isinstance(doc.get("id"), str) and isinstance(doc.get("name"), str), label, "Thiếu id/name")
     signals = {}
@@ -210,7 +225,7 @@ def _validate_profile(profile):
         _require(signal.get("kind") in ("number", "boolean", "state"), sid, "kind không hỗ trợ")
         _require(all(isinstance(signal.get(k), str) for k in ("label", "group", "unit")), sid, "Thiếu nhãn/nhóm/đơn vị")
         _require(_number(signal.get("stale_ms")) and signal["stale_ms"] > 0, sid, "stale_ms phải > 0")
-        _require(isinstance(signal.get("decimals"), int) and 0 <= signal["decimals"] <= 6, sid, "decimals phải từ 0 đến 6")
+        _require(_int(signal.get("decimals"), 0, 6), sid, "decimals phải từ 0 đến 6")
         _require(signal.get("source") in ("measured", "confirmed", "derived"), sid, "source không hợp lệ")
         _require(isinstance(signal.get("states"), dict), sid, "states phải là object")
         signals[sid] = signal
@@ -226,6 +241,15 @@ def _validate_profile(profile):
     _require(hardware.get("production_ready") is False, "hardware", "Đường chạy thật chưa được phê duyệt")
     sequences = target.get("sequences", {})
     _validate_stm32_io(hardware.get("stm32_io"), signals, cpu_map)
+    meters = [sid for sid, entry in hardware["stm32_io"].get("inputs", {}).items()
+              if isinstance(entry, dict) and entry.get("kind") in ("meter", "meter_link")]
+    bus = hardware.get("meter_bus")
+    _require(not meters or isinstance(bus, dict), "hardware.meter_bus", "Có input meter nhưng thiếu meter_bus")
+    if bus is not None:
+        _require(isinstance(bus, dict) and bus.get("baudrate") in (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)
+                 and bus.get("parity") in ("N", "E", "O") and bus.get("stop_bits") in (1, 2)
+                 and _int(bus.get("timeout_ms"), 50, 5000) and _int(bus.get("rounds", 1), 1, 10),
+                 "hardware.meter_bus", "baudrate/parity/stop_bits/timeout_ms (50–5000)/rounds (1–10) không hợp lệ")
     _require(isinstance(sequences, dict) and sequences, "target.sequences", "Thiếu trình tự chuẩn bị/kết thúc")
     for name, sequence in sequences.items():
         where = f"sequences.{name}"
@@ -262,6 +286,13 @@ def _validate_profile(profile):
                 _require(_number(step.get("wait_ms")) and step["wait_ms"] >= 0, where, "wait_ms không hợp lệ")
                 _require(isinstance(step.get("issues"), list), where, "Thiếu issues")
                 _check_actions(step.get("actions", []), signals, where)
+                meter = step.get("meter")
+                if meter is not None:
+                    _keys(meter, METER_KEYS, f"{where}/meter")
+                    _require(meter.get("reduce", "mean") in ("mean", "max", "min"), where, "meter.reduce: mean/max/min")
+                    _require(all(_number(meter.get(k, 0)) and 0 <= meter.get(k, 0) <= 600000
+                                 for k in ("settle_ms", "window_ms")), where, "meter settle_ms/window_ms 0–600000")
+                    _require("rounds" not in meter or _int(meter["rounds"], 1, 10), where, "meter.rounds 1–10")
                 # Only a pure stimulate/hold step may have no measurement.
                 _require(isinstance(step.get("checks"), list)
                          and (bool(step["checks"]) or step["capability"] == "stimulate"), where, "Bước không có phép đo")
@@ -317,7 +348,7 @@ def _validate_stm32_io(io, signals, cpu_map):
     hold = io.get("hold_registers", [])
     _require(isinstance(hold, list) and all(name in writable for name in hold), where,
              "hold_registers phải là danh sách thanh ghi được ghi")
-    for key in ("mux_settle_ms", "di_update_ms", "break_ms"):
+    for key in ("mux_settle_ms", "di_update_ms", "break_ms", "selector_break_ms"):
         _require(_number(io.get(key, 0)) and io.get(key, 0) >= 0, where, f"{key} không hợp lệ")
     layout = io.get("mux_layout", {})
     banks, bank_bits = layout.get("banks", 1), layout.get("bank_bits", 16)
@@ -366,13 +397,21 @@ def _validate_stm32_io(io, signals, cpu_map):
                  f"{where}.sources.{name}", "Nguồn phải có value hoặc dac: true")
         _require(source.get("dac") is not True or dac is not None, f"{where}.sources.{name}", "Thiếu khối dac")
     outputs = io.get("outputs", {})
+    for name, source in sources.items():
+        enable = source.get("enable")
+        _require(enable is None or (enable in outputs and outputs[enable].get("kind") == "bit"),
+                 f"{where}.sources.{name}", "enable phải là output kind bit")
     pins = set()
     for board in io.get("matrix_boards", []):
         bid = f"{where}.matrix_boards[{board.get('id')}]"
         _require(isinstance(board, dict) and _int(board.get("id"), 1, 247), bid, "Thiếu id bo")
         size = board.get("size", {})
         _require(_int(size.get("inputs"), 1, 16) and _int(size.get("outputs"), 1, 16), bid, "size không hợp lệ")
-        _require(board.get("layout") == "out*8+in" and size["inputs"] == 8, bid, "Chỉ hỗ trợ layout out*8+in (8 đầu vào)")
+        # out*8+in: 8 sources on columns, pins on rows; in*8+out: sources on rows, 8 pins on columns.
+        board_layout = board.get("layout")
+        _require((board_layout == "out*8+in" and size["inputs"] == 8)
+                 or (board_layout == "in*8+out" and size["outputs"] == 8), bid,
+                 "layout phải là out*8+in (8 đầu vào) hoặc in*8+out (8 đầu ra)")
         registers = board.get("registers")
         _require(isinstance(registers, list) and len(registers) * 16 >= size["inputs"] * size["outputs"], bid,
                  "Không đủ thanh ghi cho mọi điểm giao")
@@ -392,7 +431,10 @@ def _validate_stm32_io(io, signals, cpu_map):
             if board["status"] == "unsupported":
                 continue
             for input_number in inputs:
-                index = (int(number) - 1) * size["inputs"] + int(input_number) - 1
+                if board_layout == "in*8+out":
+                    index = (int(input_number) - 1) * size["outputs"] + int(number) - 1
+                else:
+                    index = (int(number) - 1) * size["inputs"] + int(input_number) - 1
                 claim(registers[index // 16], index % 16, sid)
     for sid, entry in outputs.items():
         _require(sid in signals and isinstance(entry, dict), sid, "Output không khớp tín hiệu")
@@ -412,6 +454,30 @@ def _validate_stm32_io(io, signals, cpu_map):
     for group in io.get("interlocks", []):
         _require(isinstance(group, list) and len(group) >= 2 and all(s in outputs or s in pins for s in group),
                  f"{where}.interlocks", "Nhóm liên động phải gồm ≥ 2 output đã ánh xạ")
+    for pair in io.get("selectors", []):
+        _require(isinstance(pair, list) and len(pair) == 2 and pair[0] != pair[1]
+                 and all(outputs.get(s, {}).get("kind") == "bit" for s in pair), f"{where}.selectors",
+                 "selectors phải là [output chọn, output đóng cắt] kind bit")
+    dac_mux = io.get("dac_mux")
+    dac_mux_slot = None
+    if dac_mux is not None:
+        dwhere = f"{where}.dac_mux"
+        _require(isinstance(dac_mux, dict) and dac is not None, dwhere, "dac_mux cần khối dac")
+        _require(dac_mux.get("register") in mux_registers, dwhere, "register phải là một trong mux_registers")
+        _require(_int(dac_mux.get("bank", 0), 0, banks - 1), dwhere, "bank ngoài dải")
+        _require(dac_mux.get("status") in IO_STATUSES, dwhere, "status không hợp lệ")
+        _require(not any(s.get("dac") for s in sources.values()), dwhere,
+                 "DAC qua MUX: không khai báo thêm nguồn dac trên bo matrix")
+        dpins = dac_mux.get("pins")
+        _require(isinstance(dpins, dict) and dpins, dwhere, "Thiếu pins")
+        channels_used = set()
+        for sid, channel in dpins.items():
+            _require(sid in signals and sid not in outputs, dwhere, f"Chân {sid} không có hoặc là output bit")
+            _require(_int(channel, 0, channels - 1) and channel != layout.get("idle_channel", 0)
+                     and channel not in channels_used, dwhere, f"{sid}: kênh {channel} sai/trùng/kênh an toàn")
+            channels_used.add(channel)
+        dac_mux_slot = (dac_mux["register"], dac_mux.get("bank", 0))
+    meter_addresses = {}
     read_slots = set()
     for sid, entry in io.get("inputs", {}).items():
         _require(sid in signals and isinstance(entry, dict), sid, "Input không khớp tín hiệu")
@@ -420,28 +486,39 @@ def _validate_stm32_io(io, signals, cpu_map):
             _require(isinstance(entry.get("reason"), str) and entry["reason"], sid, "Thiếu lý do unsupported")
             continue
         kind = entry.get("kind")
-        if kind in ("link", "manual"):
+        if kind == "manual":
+            _require(isinstance(entry.get("ask", True), bool), sid, "ask phải là True/False")
             continue
-        _require(kind in ("adc", "module") and cpu_map.has_read(entry.get("register"))
+        if kind in ("link", "meter_link"):
+            continue
+        if kind == "meter":
+            # Meter on the PC's own RS485 bus (hardware.meter_bus), FC03 one register.
+            address = entry.get("address")
+            _require(_int(address, 1, 247) and address not in meter_addresses, sid,
+                     f"address phải 1–247, không trùng ({meter_addresses.get(address)})")
+            meter_addresses[address] = sid
+            _require(_int(entry.get("register"), 0, 0xFFFF), sid, "register phải 0–65535")
+            _require(isinstance(entry.get("signed"), bool), sid, "Thiếu signed")
+            _require(_number(entry.get("scale")) and entry["scale"] != 0 and _number(entry.get("offset", 0)), sid,
+                     "scale/offset không hợp lệ")
+            _require(_number(entry.get("settle_ms", 0)) and entry.get("settle_ms", 0) >= 0, sid, "settle_ms không hợp lệ")
+            _require(isinstance(entry.get("installed", True), bool), sid, "installed phải là True/False")
+            continue
+        _require(kind == "adc" and cpu_map.has_read(entry.get("register"))
                  and entry["register"] != "Null", sid,
-                 f"Input phải là adc/module với register DI hợp lệ ({cpu_map.name})")
+                 f"Input phải là adc với register DI hợp lệ ({cpu_map.name})")
         _require(isinstance(entry.get("signed"), bool), sid, "Thiếu signed")
         _require(_number(entry.get("scale")) and entry["scale"] != 0 and _number(entry.get("offset", 0)), sid,
                  "scale/offset không hợp lệ")
-        if kind == "module":
-            # External meter read by the CPU: validity bit + update counter in DI.
-            _require(cpu_map.has_read(entry.get("counter")), sid, "module cần counter là thanh ghi DI")
-            _require(cpu_map.has_read(entry.get("valid_register", "MeasValid")) and _int(entry.get("valid_bit"), 0, 15),
-                     sid, "module cần valid_bit 0–15 (và valid_register DI)")
-            _require(_number(entry.get("settle_ms", 0)) and entry.get("settle_ms", 0) >= 0, sid, "settle_ms không hợp lệ")
         mux, bank = entry.get("mux"), entry.get("mux_bank", 0)
         register = entry.get("mux_register", mux_registers[0])
         _require(register in mux_registers, sid, "mux_register phải là một trong mux_registers")
         _require(mux is None or (_int(mux, 0, channels - 1) and mux != layout.get("idle_channel", 0)), sid,
                  "mux phải là số kênh (khác kênh an toàn) hoặc null")
         _require(_int(bank, 0, banks - 1), sid, "mux_bank ngoài dải")
+        _require(mux is None or (register, bank) != dac_mux_slot, sid, "Kênh đo trùng cây MUX của DAC")
         slot = (register, mux, bank, entry["register"])
-        _require(mux is None and kind == "module" or slot not in read_slots, sid, "Trùng kênh MUX/ADC")
+        _require(slot not in read_slots, sid, "Trùng kênh MUX/ADC")
         read_slots.add(slot)
 
 

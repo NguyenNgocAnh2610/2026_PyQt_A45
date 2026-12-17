@@ -27,6 +27,8 @@ Phát triển **phần mềm giao diện và điều hành giá thử có thể 
 | `Yeu cau gia thu.md` | Yêu cầu phần mềm (người dùng hoàn thiện) và bản đồ thanh ghi CPU gom nhóm 2026-11-25 (mục 11); căn cứ để sửa phần mềm |
 | `docs/06_CAU_HINH_PROFILE.md` | Tham chiếu cấu hình giá thử (`hardware.py`, `tests.yaml`, `mock.yaml`) và hiện trạng A45 |
 | `docs/07_CHUYEN_GIA_THU_MOI.md` | Quy trình từng bước chuyển sang giá thử/khối mới; cập nhật khi profile, adapter hoặc tiêu chí đánh giá thay đổi |
+| `docs/08_DIEU_KHIEN_BO_CON.md` | Đối chiếu sơ đồ mạch ↔ firmware; bit/word PC ghi → rơ-le → chân giắc từng bo con và ngoại vi CPU; chung cho mọi giá thử, không ghi phân bổ riêng |
+| `docs/09_PHAN_BO_DAU_DAY_A45.md` | Phân bổ đấu dây riêng A45 (tín hiệu → bo → chân giắc → word); khung chờ sơ đồ đấu dây chuẩn + bài kiểm tra |
 | `docs/nguon/` | Tài liệu nguồn MCU và yêu cầu đo; **giữ nguyên nội dung**, chỗ hiệu chỉnh ghi ở tài liệu khác |
 | `docs/bao_cao/` | Báo cáo theo ngày (ảnh chụp tại thời điểm viết); kết luận còn hiệu lực phải chuyển vào 01–07/PROGRESS |
 

@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 
 // Signal dashboard. Colours follow assets/styles/main.qss (dark navy theme).
-// Live values are cyan; a value kept after its test shows the verdict colour,
-// a chip (PASS/FAIL/…) and "test/step · time" so it is never read as current.
+// Basic information only (user 2026-12-14): name and reference value ("Chuẩn …")
+// before a measurement; the measured value with a PASS/FAIL chip afterwards.
 Rectangle {
     id: dashboard
     color: "#111f31"
@@ -88,8 +88,7 @@ Rectangle {
         HoverHandler { id: hover }
         ToolTip.visible: hover.hovered
         ToolTip.delay: 350
-        ToolTip.text: label + "\n" + display + " " + unit + "\n" + group + " · " + quality + " · " + sourceLabel
-                      + (recorded && !live ? "\nGiá trị đã lưu: " + subtitle + (verdict ? " · " + verdict : "") : "")
+        ToolTip.text: label + (subtitle ? "\n" + subtitle : "")
 
         // Accent bar: verdict/live colour, dim when there is no value.
         Rectangle {
@@ -124,7 +123,7 @@ Rectangle {
                 width: parent.width
                 VerdictChip {
                     id: verdictChip
-                    text: card.recorded && !card.live ? card.verdict : ""
+                    text: card.verdict
                     tone: card.stateColor
                     anchors.verticalCenter: parent.verticalCenter
                 }
@@ -134,7 +133,7 @@ Rectangle {
                     elide: Text.ElideRight
                     font.family: "Segoe UI"
                     font.pixelSize: 13
-                    color: card.live ? "#8fb7cc" : (card.recorded ? "#a9bccd" : "#c9a874")
+                    color: "#a9bccd"
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }

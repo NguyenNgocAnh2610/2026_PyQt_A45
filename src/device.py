@@ -10,12 +10,9 @@ from src.common.serial import SerialSettings
 from src.common.stm32 import DEFAULT_SLAVE, cpu_map_for
 from src.common.testing import TRANSACTION_TIMEOUT_MS
 
-# External meters (module inputs): poll period and the wait beyond settle_ms
-# for a reading taken after the MUX selection.
-MODULE_POLL_MS = 100
-MODULE_TIMEOUT_MS = 3000
 TRANSACTION_BUDGET_S = .5  # Watchdog allowance per planned Modbus transaction.
-from src.simulator import Stm32Simulator, Stm32RtuSlave
+METER_ROUNDS = 3  # Readings per meter averaged when the step does not say otherwise.
+from src.simulator import Stm32Simulator, Stm32RtuSlave, MeterRtuBus
 from src.virtual_port import VirtualLine, VIRTUAL_PORT, create_virtual_connection
 
 
@@ -48,6 +45,16 @@ class Device(QObject):
         self.virtual_settings = SerialSettings(
             'rtu', VIRTUAL_PORT, serial.get('baudrate') or 115200, parity=serial.get('parity') or 'N',
             stop_bits=serial.get('stop_bits') or 1, timeout_ms=TRANSACTION_TIMEOUT_MS)
+        # Meters on the PC's own RS485 bus (second COM port), read directly by
+        # the PC; simulated by MeterRtuBus behind a second virtual COM port.
+        self.meter_bus = hardware.get('meter_bus')
+        self.meter_connection = SerialConnection(self)
+        self.meter_line = VirtualLine(MeterRtuBus(self.stm32_simulator, self.io_map))
+        self.meter_virtual_connection = create_virtual_connection(self, self.meter_line)
+        self._meter_request = None
+        for link, simulation in ((self.meter_connection, False), (self.meter_virtual_connection, True)):
+            link.read_finished.connect(
+                lambda result, error, sim=simulation: self._meter_received(result, error, sim))
         self._last_write_ack = None
         self.boot_id = None  # CPU BootId seen at connect (grouped CPUv1.1 map).
         # DO words the MCU has ACKed for the runner. A missing address means
@@ -91,6 +98,32 @@ class Device(QObject):
         if self._stm32_request is not None and self._stm32_request['simulation']:
             self.cancel_stm32()
         self.virtual_connection.close()
+
+    def meter_settings(self, port, simulation=False, baudrate=None):
+        """SerialSettings of the meter bus (profile ``meter_bus`` framing);
+        ``baudrate`` (operator choice) overrides the profile's."""
+        bus = self.meter_bus or {}
+        return SerialSettings('rtu', VIRTUAL_PORT if simulation else port, baudrate or bus.get('baudrate', 9600),
+                              parity=bus.get('parity', 'N'), stop_bits=bus.get('stop_bits', 1),
+                              timeout_ms=bus.get('timeout_ms', 500))
+
+    def open_meter(self, port, baudrate=None):
+        """Open the real meter COM port (asynchronous status on meter_connection)."""
+        self.meter_connection.open(self.meter_settings(port, baudrate=baudrate))
+
+    def close_meter(self):
+        if self._meter_request is not None and not self._meter_request['simulation']:
+            self._meter_request = None
+            if self._bench is not None:
+                self._bench_fail('Đã đóng COM mô-đun đo; số đo đang chờ bị hủy.')
+        self.meter_connection.close()
+
+    def _meter_link(self, simulation):
+        if not simulation:
+            return self.meter_connection
+        if self.meter_virtual_connection.state != 'open':
+            self.meter_virtual_connection.open(self.meter_settings(None, simulation=True))
+        return self.meter_virtual_connection
 
     def _virtual_link_changed(self, state, detail):
         if state != 'open' and self._stm32_request is not None and self._stm32_request['simulation']:
@@ -164,7 +197,7 @@ class Device(QObject):
         self.boot_id = None
         return self._bench_begin('connect', token, [('read', [])], simulation)
 
-    def bench_prepare(self, token, actions, simulation=True, keep_hold=False):
+    def bench_prepare(self, token, actions, simulation=True, keep_hold=False, operation='prepare'):
         """Safe state, then the preparation actions.
 
         ``keep_hold``: start from the *signal* safe state (supplies in
@@ -176,41 +209,52 @@ class Device(QObject):
         if keep_hold and known:
             base = io.signal_safe_image(self.bench_image)
             target = io.apply(base, actions)  # Validate before anything is sent.
-            return self._bench_begin('prepare', token, [('read', []), ('image', base, False),
+            return self._bench_begin(operation, token, [('read', []), ('image', base, False),
                                                         ('image', target, False)], simulation)
         safe = io.safe_image()
         target = io.apply(safe, actions)
-        return self._bench_begin('prepare', token, [('read', []), ('image', safe, True),
+        return self._bench_begin(operation, token, [('read', []), ('image', safe, True),
                                                     ('image', target, False)], simulation)
 
-    def bench_apply(self, token, actions, simulation=True):
+    def bench_apply(self, token, actions, simulation=True, operation='apply'):
         io = self.io_map
         if not set(io.safe_image()) <= set(self.bench_image):
             raise ValueError('Trạng thái DO trên STM32 chưa xác định; cần chuẩn bị lại.')
         target = io.apply(self.bench_image, actions)
-        return self._bench_begin('apply', token, [('image', target, False)], simulation)
+        return self._bench_begin(operation, token, [('image', target, False)], simulation)
 
-    def bench_measure(self, token, signals, simulation=True):
-        """FC03 per MUX group. ``module`` inputs (external meters read by the
-        CPU) are polled until their update counter shows a reading taken after
-        the selection and ``settle_ms``. ``manual`` inputs are entered by the
-        operator, never read here."""
+    def bench_measure(self, token, signals, simulation=True, meter=None, operation='measure'):
+        """FC03 per MUX group. ``meter`` inputs are read by the PC on
+        its own RS485 bus after ``settle_ms`` from the last write ACK: ``rounds``
+        readings averaged, or (``window_ms``) every reading for that long,
+        reduced by ``reduce`` (mean/max/min). ``manual`` inputs are entered by
+        the operator, never read here. The result also carries ``raw``: the DI
+        word of each ``adc`` input and the meter register words read."""
         io = self.io_map
         ops = []
         readable = [s for s in signals if io.input_kind(s) != 'manual']
+        meters = io.meters(readable)
+        readable = [s for s in readable if s not in meters]
         for mux, group in io.groups(readable):
             if mux is not None:
                 ops.append(('mux', mux[0], mux[1]))
             # DI shows new outputs only after the MCU loop ran them (di_update_ms)
             # plus the analog settle, counted from the last write ACK.
             ops.append(('after_ack', io.di_update_ms + io.mux_settle_ms))
-            modules = io.modules(group)
-            if modules:
-                settle = max(io.inputs[s].get('settle_ms', 0) for s in modules)
-                ops += [('read', group, 'base'), ('module', group, settle)]
-            else:
-                ops.append(('read', group))
-        return self._bench_begin('measure', token, ops, simulation)
+            ops.append(('read', group))
+        if meters:
+            options = dict(meter or {})
+            values = [io.inputs[s] for s in meters if io.inputs[s]['kind'] == 'meter']
+            settle = options.get('settle_ms', io.di_update_ms + max((e.get('settle_ms', 0) for e in values), default=0))
+            ops.append(('after_ack', settle))
+            ops.append(('meter', meters, dict(
+                rounds=options.get('rounds', (self.meter_bus or {}).get('rounds', METER_ROUNDS)),
+                window_ms=options.get('window_ms', 0), reduce=options.get('reduce', 'mean'))))
+            if not readable:
+                # Meters only: one CPU FC03 still checks BootId/ModeEcho (KN-10),
+                # so a CPU reset during the readings is not missed.
+                ops.append(('read', []))
+        return self._bench_begin(operation, token, ops, simulation)
 
     def bench_finish(self, token, actions, simulation=True, full=True, operation='finish'):
         """Cleanup actions, then the safe state. ``full=False`` keeps the
@@ -228,6 +272,7 @@ class Device(QObject):
         self._bench = None
         self._bench_timer.stop()
         self.bench_image = {}
+        self._meter_request = None  # A late meter reply is ignored.
         if self._stm32_request is not None and self._stm32_request['owner'] == 'bench':
             self._stm32_request = None  # A late reply is ignored.
 
@@ -238,7 +283,7 @@ class Device(QObject):
             raise ValueError('Đang chờ giao dịch STM32 chẩn đoán.')
         self._bench_timer.stop()
         self._bench = dict(operation=operation, token=token, ops=deque(ops), simulation=simulation,
-                           values={}, writes=[], reads=0, timestamp=None)
+                           values={}, raw={}, writes=[], reads=0, timestamp=None)
         self.stm32_simulator.scenario = self.scenario
         if self._stm32_request is None:
             self._bench_timer.start(0)  # Never complete inside the caller.
@@ -247,7 +292,7 @@ class Device(QObject):
     def _plan_seconds(self, ops):
         """Longest time the planned sequence may take: TRANSACTION_BUDGET_S per
         transaction plus every planned wait (after_ack, break_ms between
-        phases, module settle + MODULE_TIMEOUT_MS). The caller's watchdog uses
+        phases, meter readings). The caller's watchdog uses
         it, so slow real-bench timings (di_update_ms, a slow CPU loop) never
         trip the watchdog while the sequence is still progressing."""
         io = self.io_map
@@ -259,22 +304,90 @@ class Device(QObject):
                 total += TRANSACTION_BUDGET_S
             elif kind in ('wait', 'after_ack'):
                 total += op[1] / 1000
-            elif kind == 'module':
-                total += (op[2] + MODULE_TIMEOUT_MS) / 1000 + TRANSACTION_BUDGET_S
+            elif kind == 'meter':
+                per_read = (self.meter_bus or {}).get('timeout_ms', 500) / 1000 + TRANSACTION_BUDGET_S
+                addresses = len(self._meter_targets(op[1]))
+                total += op[2]['window_ms'] / 1000 + addresses * per_read * (1 if op[2]['window_ms'] else op[2]['rounds'])
             elif kind in ('mux', 'image'):
                 target = io.mux_select(image, op[1], op[2]) if kind == 'mux' else op[1]
                 previous = None if kind == 'image' and op[2] else image
+                wait = io.break_wait(previous, target)
                 for index, phase in enumerate(io.phases(previous, target)):
                     if index:
-                        total += io.break_ms / 1000
+                        total += wait / 1000
                     total += TRANSACTION_BUDGET_S * len(io.writes(previous, phase))
                     previous = phase
                 image = dict(target)
         return total
 
+    def _meter_targets(self, signals):
+        """[(meter input, address)] a meter op reads: its ``meter`` inputs, or
+        every fitted meter of the bus for a ``meter_link`` self-test. A meter
+        declared ``installed=False`` is read only when asked by name (channel
+        check page); the runner never asks for one."""
+        io = self.io_map
+        if any(io.inputs[s]['kind'] == 'meter_link' for s in signals):
+            return list(io.meter_addresses().items())
+        return [(s, io.inputs[s]['address']) for s in signals]
+
+    def _meter_next(self, seq, op):
+        """Next meter read of a ``meter`` op, or finish it. True = a read was sent."""
+        _, signals, options = op
+        state = seq.get('meter')
+        if state is None:
+            state = seq['meter'] = dict(samples={}, raw={}, queue=deque(), rounds=0, start=time.monotonic())
+        if not state['queue']:
+            window = options['window_ms']
+            more = (time.monotonic() - state['start']) * 1000 < window if window else state['rounds'] < options['rounds']
+            if state['rounds'] == 0 or more:
+                state['queue'].extend(self._meter_targets(signals))
+                state['rounds'] += 1
+        if state['queue']:
+            sid, address = state['queue'].popleft()
+            entry = self.io_map.inputs[sid]
+            link = self._meter_link(seq['simulation'])
+            if link.state != 'open':
+                raise ValueError('COM mô-đun đo chưa mở (chọn "COM đo" khi kết nối Modbus RTU).')
+            self._meter_request = dict(sid=sid, address=address, seq=seq, simulation=seq['simulation'])
+            try:
+                link.read_registers(address, 3, entry['register'], 1)
+            except ValueError as error:
+                self._meter_request = None
+                raise ValueError(f'Mô-đun đo {sid} (địa chỉ {address}): {error}') from error
+            return True
+        reduce = {'mean': lambda v: sum(v) / len(v), 'max': max, 'min': min}[options['reduce']]
+        for sid in signals:
+            if self.io_map.inputs[sid]['kind'] == 'meter_link':
+                seq['values'][sid] = 1  # Every meter of the bus answered.
+            else:
+                seq['values'][sid] = round(reduce(state['samples'][sid]), 9)
+                seq['raw'][sid] = list(state['raw'][sid])
+        seq['timestamp'] = time.monotonic()
+        seq.pop('meter', None)
+        return False
+
+    def _meter_received(self, result, error, simulation):
+        pending, self._meter_request = self._meter_request, None
+        if pending is None or pending['simulation'] != simulation:
+            return
+        seq = self._bench
+        if seq is not pending['seq']:
+            self._bench_step()  # Replaced (operator stop): continue the new sequence.
+            return
+        sid, address = pending['sid'], pending['address']
+        if error or not result or len(result.get('values', ())) != 1:
+            self._bench_fail(f'Mô-đun đo {sid} (địa chỉ {address}) không trả lời đúng: '
+                             f'{error or "phản hồi sai"}. Kiểm tra địa chỉ, nguồn và dây RS485 của mô-đun.')
+            return
+        seq['reads'] += 1
+        word = result['values'][0]
+        seq['meter']['samples'].setdefault(sid, []).append(self.io_map.meter_value(sid, word))
+        seq['meter']['raw'].setdefault(sid, []).append(word & 0xFFFF)
+        self._bench_step()
+
     def _bench_step(self):
         seq = self._bench
-        if seq is None or self._stm32_request is not None:
+        if seq is None or self._stm32_request is not None or self._meter_request is not None:
             return
         io = self.io_map
         while seq['ops']:
@@ -290,6 +403,15 @@ class Device(QObject):
                     self._bench_timer.start(math.ceil(remaining * 1000))
                     return
                 continue
+            if op[0] == 'meter':
+                try:
+                    if self._meter_next(seq, op):
+                        seq['ops'].appendleft(op)  # Stays queued until every reading is in.
+                        return
+                except (ValueError, KeyError) as error:
+                    self._bench_fail(str(error))
+                    return
+                continue
             if op[0] == 'mux':
                 op = ('image', io.mux_select(self.bench_image, op[1], op[2]), False)
             if op[0] == 'image':
@@ -297,22 +419,16 @@ class Device(QObject):
                 # executed that write, then close the new ones.
                 previous = None if op[2] else self.bench_image
                 expanded = []
+                wait = io.break_wait(previous, op[1])
                 for index, image in enumerate(io.phases(previous, op[1])):
                     if index:
-                        expanded.append(('after_ack', io.break_ms))
+                        expanded.append(('after_ack', wait))
                     expanded += [('write', address, words) for address, words in io.writes(previous, image)]
                     previous = image
                 seq['ops'].extendleft(reversed(expanded))
                 continue
-            if op[0] == 'module':
-                # Poll until the meters delivered a reading taken after the
-                # selection (counter +2) and settle_ms passed; the op stays
-                # queued until then.
-                state = seq.setdefault('module', dict(deadline=time.monotonic() + (op[2] + MODULE_TIMEOUT_MS) / 1000))
-                seq['ops'].appendleft(op)
-                seq['pending_read'] = ('module', op[1], op[2])
-            elif op[0] == 'read':
-                seq['pending_read'] = ('base' if len(op) > 2 else 'values', op[1])
+            if op[0] == 'read':
+                seq['pending_read'] = op[1]
             try:
                 if op[0] == 'write':
                     self._request_stm32('write', io.slave, seq['simulation'], op[1], op[2], owner='bench')
@@ -323,8 +439,8 @@ class Device(QObject):
             return
         self._bench = None
         self.bench_completed.emit(seq['operation'], seq['token'], dict(
-            values=seq['values'], timestamp=seq['timestamp'], writes=seq['writes'], reads=seq['reads'],
-            simulation=seq['simulation']), '')
+            values=seq['values'], raw=seq['raw'], timestamp=seq['timestamp'], writes=seq['writes'],
+            reads=seq['reads'], simulation=seq['simulation']), '')
 
     def _check_status(self, words, operation):
         """Grouped CPUv1.1 status block (KN-10): CPU reset (BootId changed),
@@ -341,7 +457,7 @@ class Device(QObject):
         elif boot != self.boot_id:
             raise ValueError(f'CPU đã khởi động lại (BootId {self.boot_id} → {boot}): CPU về chế độ HMI, trạng thái đầu '
                              'ra chưa biết. Kết nối lại và kiểm tra nguồn trước khi chạy tiếp.')
-        if operation != 'measure':
+        if operation not in ('measure', 'check_read'):
             return
         if words[cm.read_index('ModeEcho')] != 1:
             raise ValueError('CPU không ở chế độ điều khiển từ PC (ModeEcho ≠ 1); đầu ra không theo lệnh của PC.')
@@ -379,47 +495,16 @@ class Device(QObject):
                 if seq is not None:
                     self._check_status(words, seq['operation'])
                     seq['reads'] += 1
-                    kind, *rest = seq.pop('pending_read', ('values', []))
-                    if kind == 'base':
-                        seq['base'] = {sid: self.io_map.module_counter(words, sid)
-                                       for sid in self.io_map.modules(rest[0])}
-                        seq['base_at'] = time.monotonic()
-                    elif kind == 'module':
-                        if not self._module_done(seq, words, rest[0], rest[1]):
-                            return  # Poll timer started (or sequence failed).
-                    else:
-                        for sid in rest[0]:
-                            seq['values'][sid] = self.io_map.decode(words, sid)
-                        seq['timestamp'] = result['timestamp']
-                    if kind == 'module':
-                        seq['timestamp'] = result['timestamp']
+                    for sid in seq.pop('pending_read', []):
+                        seq['values'][sid] = self.io_map.decode(words, sid)
+                        entry = self.io_map.inputs[sid]
+                        if entry.get('kind') == 'adc':
+                            seq['raw'][sid] = words[self.cpu_map.read_index(entry['register'])]
+                    seq['timestamp'] = result['timestamp']
             except (ValueError, KeyError, TypeError) as exc:
                 self._bench_fail(str(exc))
                 return
         self._bench_step()
-
-    def _module_done(self, seq, words, group, settle_ms):
-        """One poll of a ``module`` group. True: values stored, op removed."""
-        io = self.io_map
-        modules = io.modules(group)
-        states = {sid: io.module_ready(words, seq.get('base', {}), sid) for sid in modules}
-        settled = time.monotonic() - seq.get('base_at', 0) >= settle_ms / 1000
-        if not (settled and all(fresh for fresh, _ in states.values())):
-            if time.monotonic() > seq['module']['deadline']:
-                stale = ', '.join(f"{sid} ({io.inputs[sid]['counter']})" for sid, (fresh, _) in states.items()
-                                  if not fresh)
-                raise ValueError(f'Module đo không cập nhật số đo trong thời gian chờ: {stale}. Kiểm tra module '
-                                 'trên bus USART1 của CPU và phần đọc module trong firmware.')
-            self._bench_timer.start(MODULE_POLL_MS)
-            return False
-        invalid = [sid for sid, (_, valid) in states.items() if not valid]
-        if invalid:
-            raise ValueError('Module đo báo số đo không hợp lệ (MeasValid): ' + ', '.join(invalid))
-        seq['ops'].popleft()  # The 'module' op re-queued for polling.
-        seq.pop('module', None)
-        for sid in group:
-            seq['values'][sid] = io.decode(words, sid)
-        return True
 
     def _serial_link_changed(self, state, detail):
         if state != 'open' and self._stm32_request is not None and not self._stm32_request['simulation']:

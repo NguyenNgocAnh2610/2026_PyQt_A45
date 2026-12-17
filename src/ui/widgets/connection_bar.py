@@ -4,7 +4,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QComboBox, QPushButton, QListView, QSizePolicy,
     QDialog, QVBoxLayout, QFormLayout, QSpinBox, QLineEdit, QPlainTextEdit, QGroupBox,
-    QScrollArea, QWidget,
+    QScrollArea, QWidget, QGridLayout,
 )
 
 from src.common.config import ASSETS_DIR, SERIAL_BAUDRATES
@@ -166,70 +166,102 @@ class ConnectionBar(QFrame):
         super().__init__(parent)
         self.backend = backend
         self.setObjectName('connectionBar')
-        row = QHBoxLayout(self)
-        row.setContentsMargins(18, 9, 18, 9)
-        row.setSpacing(8)
+        # Grid: the meter row's COM/Baud/framing sit under the CPU row's COM/Baud/ID.
+        grid = QGridLayout(self)
+        grid.setContentsMargins(18, 9, 18, 9)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
         title = QLabel('KẾT NỐI')
         title.setObjectName('connectionTitle')
-        row.addWidget(title)
+        grid.addWidget(title, 0, 0)
         self.adapter = QComboBox()
         self.adapter.addItem('Mô phỏng', 'mock')
         self.adapter.addItem('Modbus RTU', 'rtu')
         self.adapter.setAccessibleName('Loại kết nối')
-        row.addWidget(self.adapter)
-        row.addWidget(QLabel('COM'))
+        grid.addWidget(self.adapter, 0, 1)
+        grid.addWidget(QLabel('COM'), 0, 2)
         self.port = QComboBox()
         self.port.setMinimumWidth(140)
         self.port.setAccessibleName('Cổng COM')
-        row.addWidget(self.port)
+        grid.addWidget(self.port, 0, 3)
         self.rescan = QPushButton()
         self.rescan.setIcon(QIcon(str(ASSETS_DIR / 'images' / 'icons' / 'refresh.svg')))
         self.rescan.setFixedWidth(34)
         self.rescan.setAccessibleName('Làm mới cổng COM')
         self.rescan.setToolTip('Làm mới danh sách cổng COM')
         self.rescan.clicked.connect(self.refresh_ports)
-        row.addWidget(self.rescan)
-        row.addWidget(QLabel('Baud'))
+        grid.addWidget(self.rescan, 0, 4)
+        grid.addWidget(QLabel('Baud'), 0, 5)
         self.baud = QComboBox()
         self.baud.setMinimumWidth(140)
         self.baud.addItem('Chọn baud', None)
         for value in SERIAL_BAUDRATES:
             self.baud.addItem(str(value), value)
         self.baud.setAccessibleName('Baudrate')
-        row.addWidget(self.baud)
+        grid.addWidget(self.baud, 0, 6)
         self.slave_label = QLabel('ID CPU' if _cpu_io(backend) is not None else 'ID')
-        row.addWidget(self.slave_label)
+        grid.addWidget(self.slave_label, 0, 7)
         self.slave = QComboBox()
         self.slave.addItem('—', None)
         for value in range(1, 248):
             self.slave.addItem(str(value), value)
         self.slave.setAccessibleName('Địa chỉ thiết bị Modbus')
-        row.addWidget(self.slave)
+        grid.addWidget(self.slave, 0, 8)
         self.details = ConnectionDetails(self)
         self.details_button = QPushButton()
         self.details_button.setToolTip('Data bits, parity, stop bits, timeout và đọc thử thanh ghi')
         self.details_button.clicked.connect(self._show_details)
         for combo in (self.details.bits, self.details.parity, self.details.stops):
             combo.currentIndexChanged.connect(self._framing_changed)
-        row.addWidget(self.details_button)
+        grid.addWidget(self.details_button, 0, 9)
         self.toggle = QPushButton('Kết nối')
         self.toggle.setObjectName('connectDevice')
         self.toggle.clicked.connect(self._toggle)
-        row.addWidget(self.toggle)
-        row.addStretch()
+        grid.addWidget(self.toggle, 0, 10)
+        grid.setColumnStretch(11, 1)
         self.status = QLabel()
         self.status.setMinimumWidth(110)
         self.status.setMaximumWidth(150)
         self.status.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.status.setObjectName('connectionStatus')
-        row.addWidget(self.status)
-        for combo in (self.adapter, self.port, self.baud, self.slave):
+        grid.addWidget(self.status, 0, 12)
+        # Second row: the PC's own RS485 meter bus (hardware.meter_bus) behind one
+        # USB-RS485 converter, opened together with the CPU port by "Kết nối".
+        # COM and baud are chosen here; the framing (8N1) comes from hardware.py.
+        bus = backend.profile.hardware.get('meter_bus') or {}
+        meter_title = QLabel('MÔ-ĐUN ĐO')
+        meter_title.setObjectName('connectionTitle')
+        self.meter_label = QLabel('COM')
+        self.meter_port = QComboBox()
+        self.meter_port.setAccessibleName('Cổng COM mô-đun đo')
+        self.meter_port.setToolTip('Cổng của bộ chuyển đổi USB–RS485 nối chung các mô-đun đo; phải khác COM của CPU. '
+                                   'Mở cùng lúc khi bấm Kết nối.')
+        self.meter_baud_label = QLabel('Baud')
+        self.meter_baud = QComboBox()
+        for value in SERIAL_BAUDRATES:
+            self.meter_baud.addItem(str(value), value)
+        self.meter_baud.setAccessibleName('Baudrate mô-đun đo')
+        self.meter_baud.setToolTip('Tốc độ của các mô-đun đo (mặc định theo hardware.py → meter_bus).')
+        self.meter_baud.setCurrentIndex(max(0, self.meter_baud.findData(bus.get('baudrate', 9600))))
+        self.meter_framing = QLabel(f"8{bus.get('parity', 'N')}{bus.get('stop_bits', 1)}")
+        self.meter_framing.setToolTip('Data bits, parity, stop bits của bus mô-đun đo (hardware.py → meter_bus).')
+        self.meter_status = QLabel()
+        self.meter_status.setObjectName('connectionStatus')
+        for widget, column in ((meter_title, 0), (self.meter_label, 2), (self.meter_port, 3),
+                               (self.meter_baud_label, 5), (self.meter_baud, 6), (self.meter_framing, 7)):
+            grid.addWidget(widget, 1, column)
+        grid.addWidget(self.meter_status, 1, 12)
+        self.meter_widgets = (meter_title, self.meter_label, self.meter_port, self.meter_baud_label,
+                              self.meter_baud, self.meter_framing, self.meter_status)
+        for combo in (self.adapter, self.port, self.baud, self.slave, self.meter_port, self.meter_baud):
             combo.setView(QListView())
             combo.setMaxVisibleItems(8)
             combo.view().setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(4)
         self.slave.setMinimumContentsLength(2)
+        self.meter_port.setMinimumContentsLength(9)
+        self.meter_baud.view().setMinimumHeight(8 * 36 + 8)
         # Include row padding in popup height so the final choice is not clipped.
         self.adapter.view().setMinimumHeight(2 * 36 + 8)
         self.baud.view().setMinimumHeight(8 * 36 + 8)
@@ -241,8 +273,14 @@ class ConnectionBar(QFrame):
             index = combo.findData(serial.get(key))
             combo.setCurrentIndex(max(0, index))
         self.adapter.currentIndexChanged.connect(self._change_mode)
+        self.slave.currentIndexChanged.connect(self._slave_changed)
+        self.meter_port.currentIndexChanged.connect(lambda _: self.refresh())
         backend.changed.connect(self.refresh)
         self.refresh()
+
+    @property
+    def _meter_bus(self):
+        return bool(self.backend.profile.hardware.get('meter_bus'))
 
     @property
     def simulation_selected(self):
@@ -267,6 +305,14 @@ class ConnectionBar(QFrame):
             self.port.setItemData(self.port.count() - 1, description, Qt.ToolTipRole)
         self.port.view().setMinimumHeight(min(self.port.count(), 6) * 36 + 8)
         self.port.setCurrentIndex(max(0, self.port.findData(previous)))
+        meter_previous = self.meter_port.currentData()
+        self.meter_port.clear()
+        self.meter_port.addItem('Không dùng', None)
+        for name, description in ports:
+            self.meter_port.addItem(name, name)
+            self.meter_port.setItemData(self.meter_port.count() - 1, description, Qt.ToolTipRole)
+        self.meter_port.view().setMinimumHeight(min(self.meter_port.count(), 6) * 36 + 8)
+        self.meter_port.setCurrentIndex(max(0, self.meter_port.findData(meter_previous)))
 
     def _disconnect(self):
         """Disconnect; the backend switches held supplies off first when it can."""
@@ -302,7 +348,12 @@ class ConnectionBar(QFrame):
                 try:
                     settings = SerialSettings(self.adapter.currentData(), self.port.currentData(),
                                               self.baud.currentData(), **self.details.options())
-                    self.backend.connect_serial(settings)
+                    meter = self.meter_port.currentData() if self._meter_bus else None
+                    if meter is not None:
+                        self.backend.connect_serial(settings, meter_port=meter,
+                                                    meter_baudrate=self.meter_baud.currentData())
+                    else:
+                        self.backend.connect_serial(settings)
                 except ValueError as error:
                     self.notice.emit('Thông số kết nối không hợp lệ', str(error))
             return
@@ -310,6 +361,13 @@ class ConnectionBar(QFrame):
             self.backend.connect_device()
         else:
             self._disconnect()
+
+    def _slave_changed(self, _index):
+        value = self.slave.currentData()
+        setter = getattr(self.backend, 'set_cpu_slave', None)
+        if _cpu_io(self.backend) is not None and value is not None and setter is not None:
+            setter(value)
+        self.refresh()
 
     def refresh(self):
         idle = not self.backend.busy and not self.backend.closed
@@ -321,14 +379,41 @@ class ConnectionBar(QFrame):
         rtu = self.adapter.currentData() == 'rtu'
         self.slave.setVisible(rtu)
         self.slave_label.setVisible(rtu)
-        # stm32 profiles: the device is the CPU at the profile's slave ID, fixed.
+        # Meter row: shown whenever the bench has a meter bus; in simulation the
+        # meters are virtual (no COM to choose).
+        for widget in self.meter_widgets:
+            widget.setVisible(self._meter_bus)
+        for widget in (self.meter_port, self.meter_baud):
+            widget.setEnabled(rtu and idle and not active)
+        meter_state = getattr(self.backend, 'meter_state', 'disconnected')
+        if not rtu:
+            meter_text = 'Mô phỏng: mô-đun ảo'
+        elif meter_state == 'open':
+            meter_text = f"Đã mở {getattr(self.backend, 'meter_port', '') or ''}".strip()
+            baud = getattr(self.backend, 'meter_baudrate', None)
+            if baud:
+                meter_text += f' · {baud}'
+        elif meter_state == 'connecting':
+            meter_text = 'Đang mở…'
+        elif meter_state == 'error':
+            meter_text = 'Lỗi COM đo'
+        elif self.meter_port.currentData() is None:
+            meter_text = 'Chưa chọn COM đo'
+        else:
+            meter_text = 'Chưa mở (mở khi Kết nối)'
+        self.meter_status.setText(meter_text)
+        self.meter_status.setToolTip(getattr(self.backend, 'meter_detail', '') or meter_text)
+        # stm32 profiles: the CPU slave ID defaults to hardware.py (A45 11) and
+        # can be changed while no link is open (Backend.set_cpu_slave).
         cpu = _cpu_io(self.backend)
-        self.slave.setEnabled(idle and rtu and cpu is None)
+        self.slave.setEnabled(idle and rtu and not active)
         if cpu is not None and self.slave.currentData() != cpu.slave:
+            self.slave.blockSignals(True)
             self.slave.setCurrentIndex(self.slave.findData(cpu.slave))
+            self.slave.blockSignals(False)
         self.toggle.setEnabled(idle)
         self.toggle.setText('Ngắt' if active or (mock and self.backend.connection != 'Chưa kết nối') else 'Kết nối')
-        status = {'Sẵn sàng · MÔ PHỎNG': 'Đã nối · Demo',
+        status = {'Sẵn sàng · MÔ PHỎNG': 'Đã nối · Mô phỏng',
                   'Đang xác minh mô phỏng': 'Đang kết nối…'}.get(self.backend.connection, self.backend.connection)
         if self.backend.connection.startswith('Lỗi'):
             status = 'Lỗi kết nối'

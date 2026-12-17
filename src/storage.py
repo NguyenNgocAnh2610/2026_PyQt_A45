@@ -46,6 +46,43 @@ def _write(folder, snapshot):
         raise OSError(file.errorString())
 
 
+def write_session(folder, session):
+    """Atomic rewrite of one stored session (history edits; not the running one)."""
+    _write(Path(folder), session)
+
+
+def is_saved(session):
+    """Phiên người dùng đã bấm "Lưu lại kết quả" (``saved_at``); phiên cũ đã có biên bản cũng tính là đã lưu.
+    Trang Lịch sử/Tổng quan chỉ hiện phiên đã lưu; checkpoint tự động vẫn ghi để không mất dữ liệu khi sự cố."""
+    return bool(session.get('saved_at') or session.get('report'))
+
+
+def delete_session_file(folder, sid):
+    """Xóa file phiên ``<sid>.json`` (không lỗi nếu đã không còn)."""
+    uuid.UUID(sid)
+    (Path(folder) / f'{sid}.json').unlink(missing_ok=True)
+
+
+def list_sessions(folder, cache=None, limit=1000):
+    """Newest first, at most ``limit`` files; ``cache`` {path: (mtime, data)} skips unchanged files."""
+    cache = {} if cache is None else cache
+    try:
+        paths = sorted(Path(folder).glob('*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
+    except OSError:
+        return []
+    sessions = []
+    for path in paths:
+        try:
+            mtime = path.stat().st_mtime
+            if cache.get(path, (None,))[0] != mtime:
+                cache[path] = (mtime, read_session(path))
+            sessions.append(cache[path][1])
+        except (OSError, ValueError, KeyError):
+            continue
+    sessions.sort(key=lambda s: str(s.get('started_at', '')), reverse=True)
+    return sessions
+
+
 class SessionStore(QObject):
     changed = Signal(str)
     idle = Signal()

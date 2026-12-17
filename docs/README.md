@@ -9,11 +9,13 @@ bắt buộc), `CLAUDE.md` (hướng dẫn cho AI) và `PROGRESS.md` (hiện tr�
 |---|---|---|
 | [01_KIEN_TRUC_PHAN_MEM.md](01_KIEN_TRUC_PHAN_MEM.md) | Thư mục, các tầng, khởi động, ai sở hữu ai, máy trạng thái chạy bài, giao diện cập nhật, nơi lưu dữ liệu, **muốn sửa X thì vào đâu** | Bắt đầu đọc code |
 | [02_GIAO_THUC_MODBUS.md](02_GIAO_THUC_MODBUS.md) | Hợp đồng Modbus RTU PC ↔ CPU STM32: đường truyền, mã hàm, khung byte, hai mảng thanh ghi (CPUv1.1 gom nhóm), mã hóa dữ liệu, quy tắc giao dịch, ví dụ CRC | Làm việc với khung truyền, thanh ghi |
-| [03_LUONG_MODBUS_TRONG_CODE.md](03_LUONG_MODBUS_TRONG_CODE.md) | Hàm gửi (TX) và nhận (RX), bộ chạy bài và các loại thao tác, ví dụ một bước đo, COM ảo, log, debug, tùy biến khung, kiểm thử | Sửa/debug phần truyền nhận |
+| [03_LUONG_MODBUS_TRONG_CODE.md](03_LUONG_MODBUS_TRONG_CODE.md) | Hàm gửi (TX) và nhận (RX), bộ chạy bài và các loại thao tác, ví dụ một bước đo, COM ảo, log, debug, tùy biến khung, kiểm thử; mục 17: một bài từ YAML tới PASS/FAIL (hàm, số dòng, 4 bài ví dụ) | Sửa/debug phần truyền nhận |
 | [04_FIRMWARE_VA_PHAN_CUNG.md](04_FIRMWARE_VA_PHAN_CUNG.md) | Firmware CPU (vòng lặp, chu kỳ, bus tới bo con, ngoại vi, chế độ HMI, stack slave), điều khiển một đầu ra, đề xuất sửa firmware, **bảng phân bổ bit A45 để đi dây**, firmware bo con | Đi dây, sửa firmware, chỉnh thời gian chờ |
-| [05_VAN_HANH_GIAO_DIEN.md](05_VAN_HANH_GIAO_DIEN.md) | Thanh kết nối, bảng hai mảng thanh ghi, nguồn giữ, điều kiện chạy trên mạch thật | Vận hành, kiểm từng rơ-le/kênh |
+| [05_VAN_HANH_GIAO_DIEN.md](05_VAN_HANH_GIAO_DIEN.md) | Thanh kết nối, bảng hai mảng thanh ghi, nguồn giữ, điều kiện chạy trên mạch thật, trang Kiểm tra kênh, chạy từng bước | Vận hành, kiểm từng rơ-le/kênh |
 | [06_CAU_HINH_PROFILE.md](06_CAU_HINH_PROFILE.md) | Tham chiếu cấu hình giá thử `benches/<giá_thử>/` (`hardware.py`, `tests.yaml`, `mock.yaml`), quy tắc đánh giá, hiện trạng A45 | Sửa cấu hình, bài đo |
 | [07_CHUYEN_GIA_THU_MOI.md](07_CHUYEN_GIA_THU_MOI.md) | Quy trình từng bước chuyển phần mềm sang giá thử/khối mới | Làm giá thử mới |
+| [08_DIEU_KHIEN_BO_CON.md](08_DIEU_KHIEN_BO_CON.md) | Đối chiếu sơ đồ Altium ↔ firmware: PC ghi gì để đóng từng rơ-le/chân giắc trên RLPW, RLMatrix, RLMUX, ngoại vi CPU | Tra cứu chung khi đấu dây, khai báo `hardware.py` (mọi giá thử) |
+| [09_PHAN_BO_DAU_DAY_A45.md](09_PHAN_BO_DAU_DAY_A45.md) | Phân bổ riêng A45 (chốt và đã cài 2026-12-13): tóm tắt mức thanh ghi, mô-đun đo, quy tắc bài; bản gốc chi tiết tới chân giắc: `09_DAU_DAY_A45_v2.xlsx` | Đấu dây A45, sửa `benches/a45/` |
 
 Tài liệu nguồn (**giữ nguyên nội dung**, chỗ sai được hiệu chỉnh ở tài liệu khác):
 

@@ -17,17 +17,6 @@ class Mode(str, Enum):
     AUTO = "Kiểm tra tự động"
 
 
-class Result(str, Enum):
-    PENDING = "Chưa chạy"
-    RUNNING = "Đang chạy"
-    PASS = "PASS"
-    FAIL = "FAIL"
-    ERROR = "ERROR"
-    BLOCKED = "BLOCKED"
-    SKIPPED = "SKIPPED"
-    ABORTED = "ABORTED"
-
-
 @dataclass(frozen=True)
 class Sample:
     value: Any = None

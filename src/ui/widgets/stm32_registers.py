@@ -45,9 +45,10 @@ class Stm32RegistersPanel(QWidget):
             # PC talks only to the CPU; sub-boards are reached through its registers.
             cpu = backend.device.io_map.slave
             self.slave.setRange(cpu, cpu)
+            # Read-only, one-value range. No NoButtons: with the app QSS it
+            # shrinks the inner editor to 1 px and the number disappears.
             self.slave.setReadOnly(True)
-            self.slave.setButtonSymbols(QSpinBox.NoButtons)
-            self.slave.setToolTip(f'CPU slave {cpu} (hardware.json → stm32_io.slave). Bo con nằm sau CPU.')
+            self.slave.setToolTip(f'CPU slave {cpu} (ô ID CPU ở thanh kết nối). Bo con nằm sau CPU.')
         last = self.cpu_map.read_count - 1
         self.read_button = QPushButton(f'Đọc DI 1–{last} · FC03')
         self.read_button.clicked.connect(lambda: self._request(False))
@@ -198,36 +199,53 @@ class Stm32RegistersPanel(QWidget):
     def refresh(self):
         state = self.backend.stm32
         busy = self.backend.stm32_foreground_busy  # Background auto-reads do not grey the panel.
+        io = self.backend.device.io_map
+        if io is not None and self.slave.value() != io.slave:
+            # The CPU ID follows the connection bar's ID box (Backend.set_cpu_slave).
+            self.slave.setRange(io.slave, io.slave)
+            self.slave.setValue(io.slave)
+            self.slave.setToolTip(f'CPU slave {io.slave} (ô ID CPU ở thanh kết nối). Bo con nằm sau CPU.')
         for control in (self.simulation, self.slave, self.read_button, self.write_button):
             if control.isEnabled() != (not busy):
                 control.setEnabled(not busy)
         if self._queued_write and not self.backend.serial_read_pending and not busy:
             self._queued_write = False
             QTimer.singleShot(0, self, lambda: self._request(True))
+        # Only changed text is written back: refresh runs on every backend
+        # signal, and rewriting identical cells/labels made the window flicker.
         valid = state.read_valid and state.source == (self.simulation.isChecked(), self.slave.value())
         source = 'GIẢ LẬP' if self.simulation.isChecked() else 'THIẾT BỊ THẬT'
-        validity = 'đã nhận phản hồi gần đây' if valid else 'chưa có dữ liệu / hết hạn'
+        validity = f'đọc lúc {state.received_clock} (giữ đến lần đọc sau)' if valid else 'chưa có dữ liệu'
         ack = state.last_ack
         receipt = '' if ack is None else f" ACK: địa chỉ {ack['address']}, giá trị {ack['values']}."
-        self.status.setText(f'{source} · DI {validity}. {state.message}{receipt}')
+        _set_text(self.status, f'{source} · DI {validity}. {state.message}{receipt}')
         frames = state.frames.get(self.simulation.isChecked(), {})
         port = 'COM ảo' if self.simulation.isChecked() else 'COM thật'
-        lines = [f"{d} {frames[d].hex(' ').upper()}" for d in ('TX', 'RX') if d in frames]
-        self.frames_label.setText(f'Khung RTU gần nhất ({port}):\n' + '\n'.join(lines) if lines
-                                  else f'Chưa có khung RTU ({port}).')
+        lines = [f"{d} {frames[d].hex(' ').upper()}" for d in ('TX', 'RX') if frames.get(d)]
+        b = self.backend
+        in_flight = b.stm32_pending or b.serial_read_pending or b.bench_token is not None
+        if frames.get('pending') and not in_flight:  # Last request ended without a reply.
+            lines.append(f"TX chưa có phản hồi: {frames['pending'].hex(' ').upper()}")
+        _set_text(self.frames_label, f'Khung RTU gần nhất ({port}):\n' + '\n'.join(lines) if lines
+                  else f'Chưa có khung RTU ({port}).')
         self.tx.blockSignals(True)
         for row in range(self.tx.rowCount()):
             if row in state.staged:
-                self.tx.item(row, 2).setText(str(state.mod_buf_to_write[row]))
+                _set_text(self.tx.item(row, 2), str(state.mod_buf_to_write[row]))
         self.tx.blockSignals(False)
         decoded = decode_stm32(state.mod_buf_to_read, self.cpu_map) if valid else None
         for row in range(self.rx.rowCount()):
-            self.rx.item(row, 2).setText(str(state.mod_buf_to_read[row]) if valid and row else '—')
-            self.rx.item(row, 3).setText(decode_cell(self.cpu_map.read_names[row], state.mod_buf_to_read[row], decoded)
-                                         if decoded else '')
+            _set_text(self.rx.item(row, 2), str(state.mod_buf_to_read[row]) if valid and row else '—')
+            _set_text(self.rx.item(row, 3), decode_cell(self.cpu_map.read_names[row], state.mod_buf_to_read[row],
+                                                        decoded) if decoded else '')
         received = ' · '.join(f'{name}: {data.hex(" ").upper()}' for name, data in decoded['received'].items()) \
             if decoded else '—'
-        self.bytes_label.setText('Bộ đệm UART nhận (low byte trước; chưa biết độ dài hợp lệ): ' + received)
+        _set_text(self.bytes_label, 'Bộ đệm UART nhận (low byte trước; chưa biết độ dài hợp lệ): ' + received)
+
+
+def _set_text(widget, text):
+    if widget.text() != text:
+        widget.setText(text)
 
 
 def decode_cell(name, word, decoded):
@@ -241,11 +259,9 @@ def decode_cell(name, word, decoded):
         return f'{word & 1023:010b} (b9…b0)'
     if name in ('DataI1', 'DataI4'):
         return str(decoded['encoder_count' if name == 'DataI1' else 'encoder_num_pulse'])
-    if name in ('I_AC', 'I_DC'):
-        return f'{(word - 65536 if word & 0x8000 else word) / 1000:g} A'
-    if name == 'U_AC':
-        return f'{(word - 65536 if word & 0x8000 else word) / 100:g} V'
-    if name in ('MeasValid', 'BoardErr'):
+    if name.startswith('Reserved'):
+        return 'Dự phòng'
+    if name == 'BoardErr':
         return f'0x{word:04X}'
     if name == 'ModeEcho':
         return 'PC điều khiển' if word == 1 else 'HMI (Mode ≠ 1)'

@@ -11,13 +11,24 @@ LIVE_COLOR = "#38dcf0"
 IDLE_COLOR = "#5f758a"
 
 
-class SignalModel(QAbstractListModel):
-    """One row per profile signal.
+JUDGED = ("PASS", "FAIL", "Chưa đánh giá", "ERROR")
 
-    A live, valid sample is shown as current. Otherwise the last value from a
-    test (``history``, owned by Backend) stays visible, labelled with its
-    test/step, time and verdict (PASS/FAIL/… for measurements, ACK for
-    acknowledged requests), so it is never mistaken for a current reading.
+
+def limit_text(nominal, tolerance, unit):
+    """"22 ± 2.2 V" (the reference value of one check)."""
+    if nominal is None:
+        return ""
+    if tolerance is None:
+        return f"{nominal:g} {unit}".rstrip()
+    return f"{nominal:g} ± {tolerance:g} {unit}".rstrip()
+
+
+class SignalModel(QAbstractListModel):
+    """One row per profile signal; cards show only what the operator needs
+    (user 2026-12-14): before a measurement the name and the reference value
+    of the selected/running test (``nominals``); once measured the value with
+    its verdict (PASS/FAIL) and the reference it was judged against.
+    A live, valid sample shows its value without a verdict.
     """
     fields = ("signalId", "label", "group", "kind", "display", "unit", "quality", "stateColor", "highlight",
               "cardVisible", "sourceLabel", "pinned", "subtitle", "verdict", "live", "recorded")
@@ -31,6 +42,11 @@ class SignalModel(QAbstractListModel):
         self.filter_group = "Tất cả"
         self.only_related = False
         self.pinned = set(pinned)
+        self.hidden = set()  # Signals never shown (hardware cannot provide them).
+        self.nominals = {}  # {signal: "22 ± 2.2 V"} of the selected/running test (MainWindow).
+        # {status signal: value} held by the backend between samples (e.g. "ready"
+        # after a PASSed self-test): shown with its state colour when no live sample.
+        self.overrides = {}
 
     def roleNames(self):
         return {Qt.UserRole + n + 1: name.encode() for n, name in enumerate(self.fields)}
@@ -54,35 +70,43 @@ class SignalModel(QAbstractListModel):
         if quality == "valid" and (time.monotonic() - sample.timestamp) * 1000 > item["stale_ms"]:
             quality = "stale"
         live = quality == "valid"
-        record = None if live else self.history.get(item["id"])
+        override = None if live else self.overrides.get(item["id"])
+        record = None if live or override is not None else self.history.get(item["id"])
         quality_text = QUALITY_TEXT.get(quality, quality)
         verdict = ""
+        subtitle = self.nominals.get(item["id"], "")
         if live:
             display, state = self._format(item, sample.value)
             color = state.get("color", LIVE_COLOR)
-            subtitle = "Hiện thời"
+        elif override is not None:
+            display, state = self._format(item, override)
+            color = state.get("color", VERDICT_COLOR["PASS"])
         elif record is not None:
             display, state = self._format(item, record["value"])
-            verdict = record["status"]
-            color = VERDICT_COLOR.get(verdict, IDLE_COLOR)
-            subtitle = f"{record['test_id']}/{record['step_id']} · {record['at']}"
-            quality_text = "Yêu cầu đã ACK (chưa xác nhận đầu ra)" if verdict == "ACK" else "Giá trị đã lưu"
+            status = record["status"]
+            color = VERDICT_COLOR.get(status, state.get("color", LIVE_COLOR))
+            if status in JUDGED:
+                verdict = status
+                subtitle = limit_text(record.get("nominal"), record.get("tolerance"), item["unit"]) or subtitle
         else:
-            display, color, subtitle = "—", IDLE_COLOR, quality_text
+            display, color = "—", IDLE_COLOR
+        if subtitle:
+            subtitle = "Chuẩn " + subtitle
         source = {"derived": "Yêu cầu", "confirmed": "Xác nhận",
                   "measured": "Đo · thiết bị" if sample.source in ("device", "stm32") else "Đo · mô phỏng"}[item["source"]]
-        if item["source"] == "derived":
-            subtitle = "Yêu cầu · " + subtitle
-        visible = item["id"] in self.pinned or ((self.filter_group == "Tất cả" or item["group"] == self.filter_group)
-                                                and (not self.only_related or item["id"] in self.related))
+        listed = ((self.filter_group == "Tất cả" or item["group"] == self.filter_group)
+                  and (not self.only_related or item["id"] in self.related))
+        visible = item["id"] not in self.hidden and (item["id"] in self.pinned or listed)
         values = (item["id"], item["label"], item["group"], item["kind"], display, item["unit"], quality_text,
                   color, item["id"] in self.related, visible, source, item["id"] in self.pinned,
-                  subtitle, verdict, live, record is not None)
+                  subtitle, verdict, live or override is not None, record is not None)
         return values[role - Qt.UserRole - 1] if Qt.UserRole < role <= Qt.UserRole + len(values) else None
 
-    def refresh(self, samples, related=None):
+    def refresh(self, samples, related=None, nominals=None):
         self.samples = samples
         if related is not None:
             self.related = related
+        if nominals is not None:
+            self.nominals = nominals
         if self.definitions:
             self.dataChanged.emit(self.index(0), self.index(len(self.definitions) - 1), list(self.roleNames()))

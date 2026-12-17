@@ -44,8 +44,6 @@ class Stm32Simulator:
         # Status block (BootId changes at every "boot").
         self.boot_id = secrets.randbits(16) or 1
         self.board_error = 0  # BoardErr word to report (tests set bits to fake an absent board).
-        self.module_valid = 0xFFFF  # MeasValid bits to report.
-        self.module_stalled = False  # True: meters stop updating (counters frozen).
         self._reads = 0
         if cm.has_read('BootId'):
             self.mod_buf_to_read[cm.read_index('BootId')] = self.boot_id
@@ -138,12 +136,9 @@ class Stm32Simulator:
             self.mod_buf_to_read[cm.read_index('BootId')] = self.boot_id
         if self.io_map is None:
             return
-        counters = set()
         for sid, entry in self.io_map.inputs.items():
-            if entry['status'] == 'unsupported' or entry.get('kind') not in ('adc', 'module'):
+            if entry['status'] == 'unsupported' or entry.get('kind') != 'adc':
                 continue
-            if entry['kind'] == 'module':
-                counters.add(entry['counter'])
             if entry.get('mux') is not None:
                 selected = self._image[self.io_map.mux_addresses[self.io_map.mux_register_of(entry)]]
                 if selected != self.io_map.mux_word(entry):
@@ -152,12 +147,6 @@ class Stm32Simulator:
                 continue  # MCU follows the HMI, not the PC: no PC stimulus.
             self.mod_buf_to_read[cm.read_index(entry['register'])] = self.io_map.encode_input(
                 sid, self.response(sid, sample))
-        if counters and cm.has_read('MeasValid'):
-            # Meters on the CPU's USART1 bus: one complete reading per loop.
-            self.mod_buf_to_read[cm.read_index('MeasValid')] = self.module_valid
-            if not self.module_stalled:
-                for name in counters:
-                    self.mod_buf_to_read[cm.read_index(name)] = loops & 0xFFFF
 
     def response(self, sid, now=None):
         """Most specific fixture case matching the active stimuli (0 if none).
@@ -247,3 +236,43 @@ class Stm32RtuSlave:
             return rtu_adu(slave, struct.pack('>BHH', 16, address, count))
         return exception(1)
 
+
+
+class MeterRtuBus:
+    """RS485 meters on the PC's second port (``hardware.meter_bus``), seen from
+    the wire: one slave per address, FC03 of one holding register only.
+
+    A meter answers with the fixture response of its input to the stimuli the
+    simulated CPU applies now (same ``stm32_cases`` as the CPU's ADC), so an
+    unpowered supply reads 0. Unknown addresses and ``silent`` ones stay quiet
+    (only the client timeout ends the transaction), like a missing module.
+    """
+    def __init__(self, simulator, io_map):
+        self.simulator = simulator
+        self.io_map = io_map
+        # Every declared meter answers, fitted or not: installed=False only
+        # stops the runner reading it (the channel check page may still read it).
+        self.meters = {entry['address']: sid for sid, entry in io_map.inputs.items()
+                       if entry.get('kind') == 'meter' and entry['status'] != 'unsupported'}
+        self.silent = set()  # Addresses that do not answer (tests: unplugged/unset module).
+
+    def handle(self, raw):
+        try:
+            slave, pdu = split_rtu_adu(raw)
+        except ValueError:
+            return None
+        sid = self.meters.get(slave)
+        if sid is None or slave in self.silent or not pdu:
+            return None
+        function = pdu[0]
+        if function != 3:
+            return rtu_adu(slave, bytes([function | 0x80, 1]))
+        if len(pdu) != 5:
+            return rtu_adu(slave, bytes([0x83, 3]))
+        address, count = struct.unpack('>HH', pdu[1:])
+        if address != self.io_map.inputs[sid]['register'] or count != 1:
+            return rtu_adu(slave, bytes([0x83, 2]))
+        sim = self.simulator
+        sim.stimuli()  # Bring the executed DO image up to date.
+        word = self.io_map.encode_meter(sid, sim.response(sid))
+        return rtu_adu(slave, struct.pack('>BBH', 3, 2, word))

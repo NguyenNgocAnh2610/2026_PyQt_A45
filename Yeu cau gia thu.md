@@ -1,6 +1,6 @@
 # Yêu cầu phần mềm giá thử — A45 / khối 1101K-10
 
-> **Bản nháp**, cập nhật 2026-11-25. Phần mềm PC đã sửa theo bản này ngày 2026-11-25 (mục 14: việc 1–8 đã làm; trạng thái từng mục ghi trong cột Trạng thái). Sau khi người dùng hoàn thiện, file này là **căn cứ để sửa phần mềm** cho thống
+> **Bản nháp**, cập nhật 2026-11-25; mục 9, 10, 11.1, 13, 14 cập nhật 2026-12-13 theo đấu dây A45 mới (mô-đun đo RS485 do PC đọc). Phần mềm PC đã sửa theo bản này (mục 14; trạng thái từng mục ghi trong cột Trạng thái). Sau khi người dùng hoàn thiện, file này là **căn cứ để sửa phần mềm** cho thống
 > nhất.
 > Cột **Trạng thái**:
 > - **Đã có**: phần mềm hiện tại đã đáp ứng, không cần sửa.
@@ -36,8 +36,8 @@
   - [9.1. Thiết bị](#91-thiết-bị)
   - [9.2. Tổng hợp tín hiệu](#92-tổng-hợp-tín-hiệu)
   - [9.3. Rơ-le nguồn RLPW](#93-rơ-le-nguồn-rlpw-id-3-thanh-ghi-power)
-  - [9.4. Cấp tín hiệu vào XP1 (4 RLMatrix)](#94-cấp-tín-hiệu-vào-xp1-4-rlmatrix)
-  - [9.5. Đo lường: RLMUX → ADC và module ngoài](#95-đo-lường-rlmux--adc-và-module-ngoài)
+  - [9.4. Cấp tín hiệu vào XP1](#94-cấp-tín-hiệu-vào-xp1)
+  - [9.5. Đo lường](#95-đo-lường)
   - [9.6. Nguồn giữ suốt lượt kiểm tra](#96-nguồn-giữ-suốt-lượt-kiểm-tra)
 - [10. Danh mục bài kiểm tra khối 1101K-10](#10-danh-mục-bài-kiểm-tra-khối-1101k-10)
 - [11. Yêu cầu đối với firmware](#11-yêu-cầu-đối-với-firmware)
@@ -77,9 +77,10 @@ sung bộ xử lý tương ứng; không cam kết mọi phần cứng chỉ c�
 | Khối / đối tượng | Thiết bị được kiểm tra (A45: khối 1101K-10) |
 | Profile | Thư mục giá thử `benches/<gia_thu>/`: `hardware.py` (phần cứng, ánh xạ, tín hiệu), `tests.yaml` (bài, bước, trình tự), `mock.yaml` (dữ liệu mô phỏng); trước 2026-12-10 là 4 file JSON trong `configs/` |
 | Bài / bước | Một tham số kiểm tra (P01…) gồm một hoặc nhiều bước kích thích → đo |
-| Tự kiểm tra | Bài kiểm tra chính giá thử, tách khỏi kiểm tra khối. Chỉ còn **D01 – Truyền thông** |
+| Tự kiểm tra | Bài kiểm tra chính giá thử, tách khỏi kiểm tra khối. A45: **D01 – Truyền thông CPU**, **D02 – Mô-đun đo RS485 trả lời** |
 | CPU | Bo STM32 CPUv1.1, Modbus RTU slave của PC; master điều phối các bo con |
-| Bo con | 1 RLPW (rơ-le nguồn), 4 RLMatrix (ma trận rơ-le 8×4), 4 RLMUX (đa hợp đo 2×32) |
+| Bo con | RLPW (rơ-le nguồn), RLMatrix (ma trận rơ-le 8×4), RLMUX (đa hợp 2×32); bản đồ CPU hỗ trợ 4 RLMatrix + 4 RLMUX, A45 lắp 2 + 2 |
+| Mô-đun đo | 16 mô-đun áp/dòng RS485 (JXK-21/JXK-D21) trên **cổng COM thứ hai của PC**, PC đọc trực tiếp (A45 từ 2026-12-13) |
 | DO / DI | Mảng thanh ghi PC ghi (`mod_buf_to_write`) / PC đọc (`mod_buf_to_read`), độc lập nhau |
 | ACK | Biên nhận Modbus: CPU đã nhận lệnh. **Không** xác nhận đầu ra đã đổi |
 | `status` ánh xạ | `verified` / `assumed` / `unsupported` trong `hardware.py` (mặc định `verified`). A45: **toàn bộ `verified`** theo quyết định người dùng; chỉ sửa trong `hardware.py`, không có trên giao diện |
@@ -88,15 +89,16 @@ sung bộ xử lý tương ứng; không cam kết mọi phần cứng chỉ c�
 ## 3. Tổng quan hệ thống
 
 ```text
-PC (phần mềm này, Modbus RTU Master)
-  │ RS485, 115200 8N1, slave 11
-  ▼
-CPU STM32 CPUv1.1 (firmware SẼ SỬA) ── ADC, DAC 1 kênh (→ mạch đệm/khuếch đại), DIN/DOUT 10 bit
-  │                                  ◄── module đo dòng AC, dòng DC, áp AC (CPU đẩy số đo lên Modbus)
+PC (phần mềm này, Modbus RTU Master trên hai cổng COM)
+  │ COM CPU: RS485, 115200 8N1, slave 11          │ COM đo: RS485, 9600 8N1
+  ▼                                               ▼
+CPU STM32 CPUv1.1 (sửa: bỏ HMI)                16 mô-đun đo áp/dòng AC, DC (địa chỉ 21–55)
+  │ ADC, DAC 1 kênh, DOUT (5 V OUT6), bộ tạo xung OUT1 (DataO4)
   │ bus nội bộ: CPU làm master, gửi lệnh xuống các bo con mỗi vòng lặp
-  ├─► 1 × RLPW         9/12 rơ-le nguồn: AC 36 V × 3 pha, AC 22 V × 3 pha, +27, +15, −15 V
-  ├─► 4 × RLMatrix     8 vào × 4 ra: nối ±3 V, DAC, đất, xung, 27 V, 5 V vào 13 chân XP1
-  └─► 4 × RLMUX        2 kênh × (32 vào → 1 ra): chọn chân XP1 đo → ADC; chọn pha cho module đo áp AC
+  ├─► RLPW (ID 3)          11/12 rơ-le: 5 nguồn DC; AC 3 pha × (chọn 36/22 V + đóng/cắt)
+  ├─► RLMatrix 1, 2 (6, 7) hàng = nguồn (đất, xung, 5 V) → 9 chân XP1
+  ├─► RLMUX 1 (10)         phân phối DAC tới 7 chân XP1
+  └─► RLMUX 2 (11)         chọn 13 chân XP1 đo → ADC dải lớn / dải nhỏ
                                    │
                               Khối 1101K-10 (giắc XP1)
 Nguồn ±12 V, ±5 V: luôn cấp cho CPU và bo con, không qua rơ-le, không cấp vào XP1.
@@ -105,7 +107,7 @@ Nguồn ±12 V, ±5 V: luôn cấp cho CPU và bo con, không qua rơ-le, không
 - **PC chỉ giao tiếp với bo CPU.** CPU điều phối toàn bộ bo con; PC không gửi lệnh trực tiếp tới bo con.
 - **Firmware bo con không đổi logic**, chỉ sửa slave ID cho đúng (mỗi bo một ID). Bo con chỉ nhận lệnh từ CPU và thực
   thi.
-- **Firmware CPU sẽ được sửa** để điều phối đủ 4 RLMatrix và 4 RLMUX (mục 11).
+- **Firmware CPU đã sửa** để điều phối đủ 4 RLMatrix và 4 RLMUX (mục 11); A45 tắt `USE_*` của bo không lắp và bỏ HMI.
 - Mã nguồn firmware (chỉ đọc đối với phần mềm PC): `D:\01_Projects\2026_DT_Chinh\PM_STM32\` →
   `CPUv1.1 For DK_QDT`, `RLPWv1.0`, `RLMatrixv1.0`, `RLMUXv1.0`.
 
@@ -251,7 +253,7 @@ Tự kiểm tra **chỉ gồm D01**.
 | HT-05 | Đồ thị "Quan sát tín hiệu" (Analog/PWM) | Một phần (dữ liệu **demo**, luôn ghi MÔ PHỎNG, không dùng để đánh giá) ❓ (giữ hay bỏ?) |
 | HT-06 | Thông báo lỗi bằng hộp thoại không chặn, không lặp theo chu kỳ đọc | Đã có |
 | HT-07 | Cài đặt: kịch bản lỗi mô phỏng, tốc độ ×1/×10/×60 (chỉ mô phỏng), thư mục lưu phiên | Đã có |
-| HT-08 | Trang Tổng quan (tóm tắt giá thử, kết nối, phiên gần nhất) | Chưa có ❓ |
+| HT-08 | Trang Tổng quan (tóm tắt giá thử, kết nối, phiên gần nhất) | Đã làm 2026-12-15 |
 | HT-09 | Đổi tên nút "Tạm dừng" của đồ thị demo để không trùng nút Tạm dừng quy trình | Chưa có |
 | HT-10 | Hiển thị **trạng thái nguồn đang giữ** trên màn hình chính (AC 22 V, +27, +15, −15 V: đóng / nhả / chưa biết) và nút **Ngắt nguồn** (ghi `safe_state` đủ, có xác nhận) | Đã làm 2026-11-25 |
 
@@ -279,9 +281,9 @@ Tự kiểm tra **chỉ gồm D01**.
 
 | Mã | Yêu cầu | Trạng thái |
 |---|---|---|
-| BC-01 | Trang Lịch sử: danh sách phiên, lọc theo ngày/serial/kết quả, xem chi tiết | Chưa có ❓ |
-| BC-02 | Xuất biên bản kiểm tra (PDF / Excel / in) theo mẫu ❓ | Chưa có ❓ |
-| BC-03 | Nội dung biên bản: thông tin khối, người kiểm, giá thử, từng tham số (yêu cầu, đo được, kết luận), ghi chú giá trị mặc định/chưa đo | Chưa có ❓ |
+| BC-01 | Trang Lịch sử: danh sách phiên, lọc theo ngày/serial/kết quả, xem chi tiết | Đã làm 2026-12-15 |
+| BC-02 | Xuất biên bản kiểm tra (PDF / Excel / in) theo mẫu ❓ | Đã làm 2026-12-15: mẫu `Saves/Blt_inf_A4.xlsx` (A4, Times New Roman 14), Excel khi bấm Lưu lại kết quả, PDF, trang In / Xuất file in PDF |
+| BC-03 | Nội dung biên bản: thông tin khối, người kiểm, giá thử, từng tham số (yêu cầu, đo được, kết luận), ghi chú giá trị mặc định/chưa đo | Đã làm 2026-12-15; người dùng chọn **không** ghi chú giá trị danh định (sản phẩm bàn giao); lượt mô phỏng ghi "KẾT QUẢ MÔ PHỎNG"; tự kiểm tra không có biên bản |
 
 ## 6. Yêu cầu an toàn
 
@@ -310,9 +312,9 @@ Tự kiểm tra **chỉ gồm D01**.
 | GT-04 | Địa chỉ zero-based = chỉ số mảng; byte order big-endian; CRC16 Modbus do Qt tính |
 | GT-05 | Một giao dịch tại một thời điểm; timeout mặc định 1000 ms; timeout/phản hồi sai → đóng cổng |
 | GT-06 | Xác minh ACK ghi: FC06 so địa chỉ + giá trị echo; FC16 so địa chỉ + số lượng |
-| GT-07 | Dữ liệu đọc hợp lệ khi đúng slave, địa chỉ bắt đầu, đủ số word; hết hạn sau 2000 ms hoặc khi lỗi/ngắt |
+| GT-07 | Dữ liệu đọc hợp lệ khi đúng slave, địa chỉ bắt đầu, đủ số word; mất hiệu lực khi lỗi/ngắt/đổi nguồn; không còn hạn 2000 ms, bảng giữ lần đọc cuối kèm giờ đọc tới lần đọc sau (đổi 2026-12-10 theo yêu cầu người dùng) |
 | GT-08 | Tự đọc định kỳ chỉ dùng FC03 dạng đọc nền; không bao giờ poll bằng cách ghi |
-| GT-09 | Mã hóa: ADC `int16 / 100` V; DAC `V_PA4 = 1,62 − DAC_val/1000 × 1,55`; điện trở 2 bit đơn vị + 14 bit giá trị; mỗi word MUX: byte thấp = kênh MUX1, byte cao = kênh MUX2 của bo đó |
+| GT-09 | Mã hóa: ADC `int16 / 100` V; DAC `DAC_val` = 0,01 V tại `DAC_OUT` (`V_PA4 = 1,65 − DAC_val/100/3`, 2026-12-16); điện trở 2 bit đơn vị + 14 bit giá trị; mỗi word MUX: byte thấp = kênh MUX1, byte cao = kênh MUX2 của bo đó |
 | GT-10 | Bản đồ thanh ghi CPU bản sửa: thêm word cho RLMatrix 2–4 và RLMUX 2–4 (đề xuất ở mục 11). PC chỉ được ghi trong bản đồ đã khai báo. **Cần sửa** sau khi chốt firmware |
 
 Chi tiết khung byte và bản đồ thanh ghi hiện tại: `docs/02_GIAO_THUC_MODBUS.md`.
@@ -334,166 +336,108 @@ Chi tiết khung byte và bản đồ thanh ghi hiện tại: `docs/02_GIAO_THUC
 
 ## 9. Phần cứng và phân bổ tín hiệu giá thử A45
 
+> **Chốt 2026-12-13, đã cài vào phần mềm.** Bảng chi tiết tới chân giắc: `docs/09_DAU_DAY_A45_v2.xlsx` (trang `Dau_day`,
+> `Mo_dun`, `Bai_do`, `Van_de`) và tóm tắt [docs/09_PHAN_BO_DAU_DAY_A45.md](docs/09_PHAN_BO_DAU_DAY_A45.md). Mục này chỉ ghi
+> các quyết định; phân bổ cũ (4 RLMatrix, ADC3/ADC4, module qua CPU) đã thay.
+
 ### 9.1. Thiết bị
 
-| Thiết bị | Số lượng | Slave ID (bus nội bộ CPU) | Firmware |
+| Thiết bị | Số lượng | Địa chỉ | Firmware |
 |---|---|---|---|
-| CPU STM32F407 `CPUv1.1 For DK_QDT` | 1 | 11 trên bus PC (8 + công tắc ID) | **Sửa** (mục 11) |
-| RLPW 12 rơ-le nguồn | 1 | 3 | Giữ nguyên |
-| RLMatrix 8 vào × 4 ra | 4 | 6, 7, 8, 9 ❓ | Chỉ sửa ID |
-| RLMUX 2 kênh × (32 vào → 1 ra) | 4 | 10, 11, 12, 13 | Chỉ sửa ID |
-| Module đo dòng AC (đo 1 pha) | 1 | 5 ❓ (phải < 16) | trên bus USART1; CPU đọc, đẩy lên DI `I_AC` |
-| Module đo dòng DC (nguồn +27 V) | 1 | 14 ❓ | như trên → DI `I_DC` |
-| Module đo áp AC (1 module cho 3 pha, đo áp pha) | 1 | 15 ❓ | như trên → DI `U_AC`; chọn pha bằng RLMUX 2 (mục 9.5) |
-| Mạch đệm + khuếch đại DAC (có tầng trừ, ra được mức âm) | 1 | — | từ chân PA4 của CPU, đưa vào bo matrix |
-| Bộ tạo xung 10 kHz 4,5 Vpp | 1 | — | có sẵn, chỉ đóng/nhả qua bo matrix |
-| Nguồn ±12 V, ±5 V | | — | **luôn cấp** cho CPU và các bo con; không qua rơ-le, không cấp vào XP1 |
-| Bo switch, bo HMI | 0 | (1, 4) | không lắp; firmware CPU sửa để không gửi tới |
+| CPU STM32F407 `CPUv1.1 For DK_QDT` | 1 | slave 11 trên bus PC (8 + công tắc ID) | **Sửa**: bỏ HMI (về an toàn khi `Mode ≠ 1`), tắt `USE_*` bo không lắp (mục 11) |
+| RLPW 12 rơ-le | 1 | 3 | Giữ nguyên |
+| RLMatrix | 2 | 6, 7 | Chỉ sửa `SLAVE_ADDRESS` |
+| RLMUX | 2 | 10, 11 | Chỉ sửa `SLAVE_ADDRESS` |
+| Mô-đun đo JXK-21 (áp) / JXK-D21 (dòng DC) | 16 | 21–23, 31–33, 41–45, 51–55 trên **bus RS485 riêng của PC** | Không sửa; người dùng đặt địa chỉ |
+| DAC CPU (PA4 → tầng khuếch đại → `DAC_OUT`) | 1 | — | Dải ±3 V, chờ hiệu chuẩn |
+| Xung 10 kHz 4,5 Vpp: bộ tạo xung CPU OUT1 (`DataO4`) | 1 | — | Có sẵn trong firmware |
+| Không lắp | RLMatrix 3, 4; RLMUX 3, 4; bo switch; bo HMI | (8, 9, 12, 13, 1, 4) | tắt trong CPU |
 
 ### 9.2. Tổng hợp tín hiệu
 
 | Hạng mục | Số lượng | Chi tiết |
 |---|---|---|
-| Rơ-le nguồn (RLPW) | **9 / 12** | AC 36 V × 3 pha, AC 22 V × 3 pha, +27 V, +15 V, −15 V |
-| Chân XP1 cấp tín hiệu (qua RLMatrix) | **13 / 16** | 4, 12, 13, 15, 22, 23, 32, 40, 41, 42, 43, 44, 54 |
-| Nguồn tín hiệu đưa vào matrix | 7 | +3 V, −3 V, đất, DAC, xung 10 kHz, 27 V, 5 V |
-| Chân XP1 đo qua RLMUX → ADC | **13** | 14, 25, 26, 29, 34, 37, 48, 49, 50, 51, 52, 56, 63 |
-| Số đo từ module ngoài qua CPU | 3 loại | dòng AC, dòng DC (+27 V), áp AC pha A/B/C (một module, chọn pha) |
+| Rơ-le RLPW | **11 / 12** | 5 nguồn DC (+15, +27, −15, −10,24, +5 V); AC 3 pha × (rơ-le chọn 36/22 V + rơ-le đóng/cắt) |
+| Chân XP1 cấp lệnh mức/xung (RLMatrix 1) | 6 | 12, 13, 15, 23 (đất; 13 còn có 5 V từ CPU OUT6), 43, 44 (xung) |
+| Chân XP1 giữ mức 0 phần V (RLMatrix 2) | 3 | 40, 41, 42 |
+| Chân XP1 nhận DAC (RLMUX 1) | 7 | 22, 32, 40, 41, 42, 53, 54 |
+| Chân XP1 đo qua RLMUX 2 → ADC | **13** | dải lớn (`ADC0_val`): 14, 25, 26, 29, 49, 50, 51, 52, 56, 63; dải nhỏ (`ADC1_val`): 34, 37, 48 |
+| Số đo từ mô-đun RS485 (PC đọc) | 16 | áp, dòng AC 3 pha; áp, dòng 5 nguồn DC |
 | Số đo nhập tay | 3 | tần số pha A/B/C (oxilo) |
-| Bài / bước / phép kiểm | 24 / 42 / 50 | |
+| Bài | 24 + tự kiểm tra D01 (CPU), D02 (mô-đun đo) | |
 
 ### 9.3. Rơ-le nguồn RLPW (ID 3, thanh ghi `Power`)
 
-Bit 7–9 bị firmware CPU tự bật khi `Mode ≠ 1`/reset nên **để trống**; còn đúng 9 bit dùng được = 9 rơ-le cần dùng
-(không còn dự phòng). Đề xuất:
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 / 7 / 9 | 6 / 8 / 10 | 11 |
+|---|---|---|---|---|---|---|---|---|
+| Rơ-le | RL1 | RL2 | RL3 | RL4 | RL5 | RL6 / RL8 / RL10 | RL7 / RL9 / RL11 | RL12 |
+| Chức năng | +15 V → 1XP1 | +27 V → 4XP1 | −15 V → 9XP1 | −10,24 V → 31XP1 | +5 V → 45XP1 | chọn mức pha B / C / A (1 = 36 V, 0 = 22 V) | đóng/cắt pha B / C / A → 20 / 21 / 33XP1 | trống |
 
-| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7–9 | 10 | 11 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Nguồn | AC 36 V A | AC 36 V B | AC 36 V C | AC 22 V A | AC 22 V B | AC 22 V C | +27 V | **để trống** | +15 V | −15 V |
+- Ba pha đấu giống nhau: 36 V ở W (NO), 22 V ở B (NC) của rơ-le chọn; COM rơ-le chọn → W rơ-le đóng/cắt; COM rơ-le
+  đóng/cắt → XP1.
+- Rơ-le chọn **chỉ đổi khi rơ-le đóng/cắt đang cắt** (`selectors`): P01 đổi 36 → 22 V bằng cắt → chờ `break_ms` → đổi
+  chọn → đóng. Word mẫu: 36 V `0x07E0`, 22 V `0x0540`, 22 V + 5 nguồn DC `0x055F`.
+- Không còn bit bị HMI ép (người dùng bỏ HMI trong firmware CPU) nên dùng được bit 7–9.
 
-- Liên động: không rơ-le AC 36 V nào được đóng cùng lúc với rơ-le AC 22 V nào (nhóm 3 pha × 3 pha).
-- P01 chuyển 36 V → 22 V: nhả cả 3 pha 36 V, chờ `break_ms`, rồi đóng cả 3 pha 22 V.
-- ❓ Ba pha của một nguồn có cần đóng đồng thời tuyệt đối không? Ba bit cùng một word nên CPU gửi trong một khung, bo
-  RLPW đặt GPIO gần như cùng lúc.
+### 9.4. Cấp tín hiệu vào XP1
 
-### 9.4. Cấp tín hiệu vào XP1 (4 RLMatrix)
+- **RLMatrix 1 (ID 6)**: hàng (RW) = nguồn — 1 đất, 2 xung 10 kHz (CPU OUT1, bật bằng `DataO4 = 0xA710`), 3 +5 V (CPU
+  OUT6, `DOUT` bit 5); cột (CL) = chân 12, 13, 15, 23, 43, 44. Bit = (hàng − 1) × 8 + (cột − 1).
+- **RLMatrix 2 (ID 7)**: hàng 1 đất; cột 1–3 = 40, 41, 42; giữ mức 0 từ đầu phần V tới hết P24 (`Matrix2_0 = 0x0007`).
+- **DAC qua RLMUX 1 (ID 10, MUX1)**: kênh 0, 2, 4, 6, 8, 10, 12 = chân 22, 32, 40, 41, 42, 53, 54; mỗi lúc một chân.
+  Không đóng đất RLMatrix 2 vào 40/41/42 khi DAC đang chọn chân đó và ngược lại.
+- Phần I–IV: các chân DAC khác để hở. Các chân XP1 không dùng để hở.
 
-Mỗi bo chỉ có 4 đầu ra mà cần 13 chân, nên **cần đủ 4 bo**. Phân bổ (giữ như hiện tại):
+### 9.5. Đo lường
 
-| Bo | Đầu vào (nguồn) | Đầu ra (chân XP1) |
-|---|---|---|
-| ID 6 | 1 = +3 V, 2 = −3 V, 3 = DAC, 4 = đất | 1 = 40, 2 = 41, 3 = 42, 4 = 22 |
-| ID 7 | 1 = +3 V, 2 = −3 V, 3 = đất, 4 = xung 10 kHz | 1 = 32, 2 = 54, 3 = 43, 4 = 44 |
-| ID 8 | 1 = 27 V, 2 = đất, 3 = 5 V | 1 = 4, 2 = 12, 3 = 13, 4 = 15 |
-| ID 9 | 1 = đất | 1 = 23; 2–4 dư |
-
-| Chân | Mức cần | Bài |
-|---|---|---|
-| 40 | DAC 0,02 / 0,5 / ±0,4 V; ±3 V; đất | P04, P07, P17, mục V |
-| 41 | DAC ±0,6 / 0,4 / −0,3 V; ±3 V; đất | P05, P08, P18, mục V |
-| 42 | DAC 0,09 / 0,14 / 0,16 / 0,25 / 0,4 V; ±3 V; đất | P06, P09, P12, P19, mục V |
-| 22 | ±3 V, 0 | P10, P13, P15 |
-| 32 | ±3 V, 0 | P11, P14, P16 |
-| 54 | ±3 V | P21 |
-| 43, 44 | xung 10 kHz (**một nguồn chung**, cùng đầu vào 4 của bo 7) | P10–P12 |
-| 4 | 27 V (27V-KOM) | P20–P24 (mục V) |
-| 12, 15 | đất (lệnh mức 0) | P22, P20 |
-| 13 | 5 V | P23, P24 |
-| 23 | đất | P21 |
-
-- **DAC**: một kênh (PA4 → mạch đệm + khuếch đại có tầng trừ → đầu vào 3 bo 6), dải cần −0,6…+0,6 V, 11 mức khác
-  nhau, nhỏ nhất 0,02 V. Không bước nào cần hai chân có mức DAC khác nhau cùng lúc. Cần đo hiệu chuẩn hệ số/offset ❓.
-- Đi dây nguồn chung: +3 V, −3 V vào bo 6 và 7; đất vào cả 4 bo.
-- Nhiều chân cấp cùng lúc nhất: P21 có 6 chân (4, 40, 41, 42, 23, 54).
-- ❓ Rơ-le bo matrix có chịu được dòng của lệnh 27 V / 5 V không.
-
-### 9.5. Đo lường: RLMUX → ADC và module ngoài
-
-**Dải ADC của CPU** (theo firmware; firmware hiện gửi `V × 100`, bước 0,01 V cho mọi kênh):
-
-Bo CPU dùng được đủ 5 kênh **ADC0–ADC4** (người dùng xác nhận 2026-11-25). 1101K chỉ cần hai kênh:
-
-| ADC | Chân | Dải | Dùng cho 1101K |
-|---|---|---|---|
-| ADC0 | PB1 | ±100 V | dự phòng |
-| ADC1 | PB0 | ±50 V | dự phòng |
-| ADC2 | PC4 | ±24 V | dự phòng |
-| ADC3 | PC5 | ±12 V | **chân ra lớn** (đến ±9 V), qua RLMUX 1 / MUX1 |
-| ADC4 | PA7 | ±7,5 V | **chân ra nhỏ** (0–0,45 V, dung sai ±0,05 V), qua RLMUX 1 / MUX2 |
-
-**Phân bổ RLMUX** (mỗi RLMUX có MUX1, MUX2; mỗi MUX 32 vào → 1 ra; kênh 31 = hở hết; mỗi đầu ra MUX nối riêng vào
-một đầu vào đo, không nối chung hai đầu ra MUX):
-
-| RLMUX | Kênh MUX | Đầu ra nối tới | Kênh vào |
-|---|---|---|---|
-| RLMUX 1 (ID 10, DO `MUX`) | MUX1 | ADC3 (±12 V) | 0 = 14XP1, 1 = 26, 2 = 29, 3 = 49, 4 = 50, 5 = 51, 6 = 52, 7 = 56, 8 = 63; 9–30 dư |
-| RLMUX 1 (ID 10, DO `MUX`) | MUX2 | ADC4 (±7,5 V) | 0 = 25XP1, 1 = 34, 2 = 37, 3 = 48; 4–30 dư |
-| RLMUX 2 (ID 11, DO `MUX2`) | MUX1 | đầu vào module đo áp AC | 0 = pha A, 1 = pha B, 2 = pha C (áp pha); 3–30 dư |
-| RLMUX 2 (ID 11, DO `MUX2`) | MUX2 | không dùng (đo áp pha, không cần dây thứ hai) | luôn ở kênh hở 31 |
-| RLMUX 3, 4 (ID 12, 13; DO `MUX3`, `MUX4`) | — | dự phòng, có trong bản đồ; CPU không gửi khi chưa dùng | |
-
-Lý do chia: 9 chân có đáp ứng tới ±9 V cần ADC ±12 V; 4 chân chỉ có mức nhỏ (25XP1 = 0 ± 0,2 V; 34, 37, 48 từ 0,115
-đến 0,45 V) dùng ADC có dải hẹp nhất. 26XP1 có cả mức 0 V và ±4,5 V nên để ở ADC3. Nếu tín hiệu nhỏ bị lỗi và vượt
-±7,5 V thì ADC4 bão hòa, kết quả vẫn FAIL đúng.
-
-**Độ phân giải**: với `V × 100`, chân nhỏ (±0,05 V) chỉ còn 5 bước dung sai. Vì firmware CPU sẽ sửa, đề xuất
-**ADC3 và ADC4 gửi `V × 1000` (mV)**: ±12 000 và ±7 500 vẫn vừa `int16`. Phần mềm chỉ đổi hệ số `scale` trong JSON ❓.
-
-**Số đo từ module ngoài** (dòng AC 1 pha, dòng DC nguồn +27 V, áp AC): module gửi về CPU **qua RS485**, CPU đọc, giải
-mã và đặt vào **thanh ghi DI riêng** `I_AC`, `I_DC`, `U_AC` kèm bit hợp lệ và bộ đếm cập nhật (bản đồ ở mục 11.3);
-PC chỉ đọc bằng FC03 như các số đo khác. Module nằm **chung bus USART1** với các bo con (mục 11.1): mỗi module thêm
-thời gian vào vòng lặp CPU, module không trả lời làm vòng lặp chậm thêm `t_timeout`. Bộ đếm cập nhật giúp PC biết số đo
-là mới, không phải giá trị cũ còn sót.
-
-**Đo áp AC 3 pha bằng một module — đã chọn phương án A** (người dùng 2026-11-25; rơ-le RLMUX chịu được 22 V AC; đo
-**áp pha**):
-- Pha A/B/C nối vào kênh 0/1/2 của MUX1 trên **RLMUX 2** (bo dành riêng cho AC, tách khỏi bo đo tín hiệu nhỏ); đầu ra
-  MUX1 vào module đo áp.
-- Phần mềm đọc từng pha: chọn kênh → chờ `mux_settle_ms` + thời gian cập nhật module + `di_update_ms` → đọc `U_AC` (kiểm
-  bộ đếm cập nhật đã tăng) → kênh kế tiếp → cuối cùng trả MUX1 về kênh hở 31.
-- Cần thêm tham số **thời gian ổn định riêng cho từng số đo** (ví dụ `settle_ms` của `U_AC`) ❓ giá trị theo module.
-- Phương án đã loại: B (đầu vào dư của bo matrix ID 9), C (ba module đo áp).
+- **RLMUX 2 (ID 11)**: MUX1 → `ADC_VOL1` → DI 7 `ADC0_val` (H 7,692, ±12,7 V); MUX2 → `ADC_VOL2` → DI 8 `ADC1_val` (H 2,128,
+  ±3,5 V) — linh kiện hàn lại 2026-12-16. Đã kiểm firmware: không ngược.
+- **Mô-đun đo RS485**: PC đọc trực tiếp trên cổng COM thứ hai (9600 8N1, FC03 thanh ghi 14, int16 có dấu × 0,01, tạm
+  cùng hệ số cho mọi mô-đun). Đọc tuần tự từng địa chỉ, trung bình 3 lần sau `settle_ms` 500 ms; dòng khởi động P01 đọc
+  liên tục 3 s và lấy lớn nhất mỗi pha. Mô-đun không trả lời/sai khung → bài ERROR. Nguồn âm tạm đọc giá trị âm.
+- Tần số 3 pha nhập tay (bỏ trống = danh định, nhãn "mặc định, chưa đo").
 
 ### 9.6. Nguồn giữ suốt lượt kiểm tra
 
-- Sau P01 (AC 22 V 3 pha) và P02 (+27, +15, −15 V), **nguồn được giữ nguyên** qua P03–P24 để khối có nguồn làm việc.
-- Giữa các bài P03–P24 chỉ nhả tín hiệu (matrix, MUX về kênh hở, DAC = 0); **không ngắt nguồn**.
+- Sau P01 (AC 22 V 3 pha) và P02 (5 nguồn DC), **nguồn được giữ nguyên** (`Power = 0x055F`) qua P03–P24.
+- Giữa các bài P03–P24 chỉ nhả tín hiệu (matrix, MUX về kênh hở, DAC = 0, `DataO4 = 0`, `DOUT = 0`); **không ngắt nguồn**.
 - Yêu cầu phần mềm tương ứng: mục 5.4 (CB-14 đến CB-18).
 
 ## 10. Danh mục bài kiểm tra khối 1101K-10
 
-Nguồn: `docs/nguon/BAI_KIEM_TRA_1101K.md`. Dung sai/dấu đánh dấu **(tạm)** do người dùng chỉ định ngày 2026-11-18.
-Cột "Bo matrix" là các bo bài cần dùng.
+Nguồn: `CÁC TS KHỐI 1101K (tiêu chuẩn ).docx` (bản cũ: `docs/nguon/BAI_KIEM_TRA_1101K.md`), lệnh PC từng bước ở trang
+`Bai_do` của `docs/09_DAU_DAY_A45_v2.xlsx`. Quyết định người dùng: dung sai tài liệu không ghi lấy tạm ±10 % (2026-12-12);
+TS2 dòng 1,37 ± 0,2 A cho cả 5 nguồn, dòng khởi động lấy lớn nhất trong 3 s, giữ đúng tài liệu ở TS9/TS12/TS16/TS18
+(2026-12-13).
 
-| Bài | Nội dung | Kích thích | Đo / yêu cầu | Bo matrix |
-|---|---|---|---|---|
-| P01 | Nguồn AC 3 pha | đóng 3 rơ-le ~36 V 1000 Hz; sau 2 phút nhả 3 rơ-le 36 V, đóng 3 rơ-le ~22 V. **Giữ 22 V** sau bài | I khởi động 3 ± 0,2 A (module dòng AC, đo tại 1 s, tạm); U pha A/B/C 22 ± 2 V (tạm; một module đo áp, chọn lần lượt từng pha); tần số 1000 ± 50 Hz (nhập tay); I tiêu thụ 1,7 ± 0,2 A. Dừng lượt nếu FAIL | — |
-| P02 | Nguồn DC | đóng +27, +15, −15 V. **Giữ** sau bài. (±12, ±5 V luôn cấp, không qua rơ-le) | I 1,37 ± 0,2 A (module dòng DC trên nguồn +27 V, tạm). Dừng lượt nếu FAIL | — |
-| P03 | Quy không truyền cảm quá tải | — | 48XP1 0,134; 34XP1 0,255; 37XP1 0,115 (± 0,05 V) | — |
-| P04 | Quá tải kênh I | 40XP1 = 0,02 / 0,5 V | 37XP1 = 0,19 / 0,35 ± 0,05 V | 6 |
-| P05 | Quá tải kênh II | 41XP1 = −0,6 / 0,6 V | 34XP1 = 0,37 / 0,17 ± 0,05 V | 6 |
-| P06 | Quá tải kênh III | 42XP1 = 0,16 / 0,4 V | 48XP1 = 0,25 / 0,45 ± 0,05 V | 6 |
-| P07 | Động cơ M1, M2 | 40XP1 = ±3 V | 50XP1 = ±8,5 ± 0,2 V | 6 |
-| P08 | Động cơ M3, M4 | 41XP1 = ±3 V | 49XP1 = ±8,5 ± 0,2 V | 6 |
-| P09 | Động cơ M5, M6 | 42XP1 = ±3 V | 14XP1 = ∓9 ± 0,2 V | 6 |
-| P10 | Điều khiển kênh I | xung 10 kHz vào 43, 44XP1; 22XP1 = ±3 V | 63XP1 = ∓6,5 ± 0,2 V | 6, 7 |
-| P11 | Điều khiển kênh II | xung vào 43, 44XP1; 32XP1 = ±3 V | 56XP1 = ∓6,5 ± 0,2 V | 7 |
-| P12 | Điều khiển kênh III | xung vào 43, 44XP1; 42XP1 = ±3 V | 14XP1 = ∓8,5 ± 0,2 V (tạm cho nhánh thiếu dung sai) | 6, 7 |
-| P13 | Quy không kênh I | 22XP1 = 0 V | 26XP1 = 0 ± 0,2 V | 6 |
-| P14 | Quy không kênh II | 32XP1 = 0 V | 25XP1 = 0 ± 0,2 V | 7 |
-| P15 | Quá tải kênh I (Δn-I) | 22XP1 = ±3 V | 26XP1 = ±4,5 ± 0,2 V | 6 |
-| P16 | Quá tải kênh II (Δn-II) | 32XP1 = ±3 V | 26XP1 = ±4,5 ± 0,2 V (nghi vấn: có thể là 25XP1) | 7 |
-| P17 | KĐ góc φ-1Г | 40XP1 = ±0,4 V | 51XP1 = ∓9 ± 0,2 V (tạm) | 6 |
-| P18 | KĐ góc φ-2Г | 41XP1 = 0,4 / −0,3 V | 52XP1 = ∓9 ± 0,2 V (nghi vấn −0,3 V) | 6 |
-| P19 | KĐ góc γ-Г | 42XP1 = 0,14 / 0,09 / 0,25 V | 29XP1 = 0 / −8,5 / 8,5 ± 0,2 V | 6 |
-| P20 | Ngắt K1 khi có lệnh ОТКЛ ΩI | điều kiện chung mục V (4XP1 = 27 V; 40, 41, 42XP1 = 0); 15XP1 = 0 | \|50XP1\| = 8,5 ± 0,2 V | 6, 8 |
-| P21 | Ngắt K3 khi có lệnh ОТКЛ ΩII | mục V; 23XP1 = 0; 54XP1 = ±3 V | 49XP1 = ±8,5 ± 0,2 V | 6, 7, 8, 9 |
-| P22 | Đóng K1, K3 khi có lệnh CX4 | mục V; 12XP1 = 0 | 50XP1 = +8,5; 49XP1 = −8,5 ± 0,2 V (dấu tạm) | 6, 8 |
-| P23 | Ngắt K2 khi không có CX3 | mục V; 13XP1 = 5 V | 50XP1 = +8 ± 0,2 V (dấu tạm; nghi vấn "không có CX3" nhưng vẫn cấp 5 V) | 6, 8 |
-| P24 | Đóng K2 khi có CX3 | mục V; 13XP1 = 5 V | 49XP1 = −8 ± 0,2 V (dấu tạm) | 6, 8 |
+| Bài | Nội dung | Kích thích | Đo / yêu cầu |
+|---|---|---|---|
+| P01 | Nguồn AC 3 pha | 36 V 3 pha; sau ≈ 2 phút đổi sang 22 V. **Giữ 22 V** | I khởi động 3 ± 0,2 A (lớn nhất 3 s đầu, mô-đun 31–33); U 36 ± 3,6 V; U 22 ± 2,2 V (21–23); tần số 1000 ± 50 Hz (nhập tay); I 1,7 ± 0,2 A. Dừng lượt nếu FAIL |
+| P02 | Nguồn DC | +15, +27, −15, −10,24, +5 V. **Giữ** | U ±10 % (41–45); I mỗi nguồn 1,37 ± 0,2 A (51–55, nguồn âm so \|I\|, tạm). Dừng lượt nếu FAIL |
+| P03 | Quy không truyền cảm quá tải | — | 48XP1 0,134; 34XP1 0,255; 37XP1 0,115 (± 0,05 V) |
+| P04 | Quá tải kênh I | 40XP1 = 0,02 / 0,5 V | 37XP1 = 0,19 / 0,35 ± 0,05 V |
+| P05 | Quá tải kênh II | 41XP1 = −0,6 / 0,6 V | 34XP1 = 0,37 / 0,17 ± 0,05 V |
+| P06 | Quá tải kênh III | 42XP1 = 0,16 / 0,4 V | 48XP1 = 0,25 / 0,45 ± 0,05 V |
+| P07 | Động cơ M1, M2 | 40XP1 = ±3 V | 50XP1 = ±8,5 ± 0,2 V |
+| P08 | Động cơ M3, M4 | 41XP1 = ±3 V | 49XP1 = ±8,5 ± 0,2 V |
+| P09 | Động cơ M5, M6 | 42XP1 = ±3 V | 14XP1 = ∓9 ± 0,2 V |
+| P10 | Điều khiển kênh I | xung vào 43, 44XP1; 22XP1 = ±3 V | 63XP1 = ∓6,5 ± 0,2 V |
+| P11 | Điều khiển kênh II | xung; 32XP1 = ±3 V | 56XP1 = ∓6,5 ± 0,2 V |
+| P12 | Điều khiển kênh III | xung; 42XP1 = ±3 V | 14XP1 = −8,5 ± 0,2 / +8,5 ± 0,85 V (tạm ±10 %) |
+| P13 | Quy không kênh I | 22XP1 = 0 V | 26XP1 = 0 ± 0,2 V |
+| P14 | Quy không kênh II | 32XP1 = 0 V | 25XP1 = 0 ± 0,2 V |
+| P15 | Quá tải kênh I | 22XP1 = ±3 V | 26XP1 = ±4,5 ± 0,2 V |
+| P16 | Quá tải kênh II | 32XP1 = ±3 V | 26XP1 = ±4,5 ± 0,2 V (giữ tài liệu) |
+| P17 | KĐ góc φ-1Г | 40XP1 = ±0,4 V | 51XP1 = −9 ± 0,2 / +9 ± 0,9 V (tạm ±10 %) |
+| P18 | KĐ góc φ-2Г | 41XP1 = 0,4 / −0,3 V | 52XP1 = ∓9 ± 0,2 V (giữ tài liệu) |
+| P19 | KĐ góc γ-Г | 42XP1 = 0,14 / 0,09 / 0,25 V | 29XP1 = 0 / −8,5 / 8,5 ± 0,2 V |
+| P20 | Ngắt K3 khi có ОТКЛ ΩI | phần V (40, 41, 42 = 0; +27 V ở 4XP1 từ P02); 15XP1 = 0; 53XP1 = ±3 V | 50XP1 = ∓8,5 ± 0,2 V |
+| P21 | Ngắt K1 khi có ОТКЛ ΩII | phần V; 23XP1 = 0; 54XP1 = ±3 V | 49XP1 = ∓8,5 ± 0,2 V |
+| P22 | Đóng K1, K3 khi có Cx4 | phần V; 12XP1 = 0; 53, rồi 54XP1 = ±3 V | 50XP1, 49XP1 = ∓8,5 ± 0,2 V |
+| P23 | Ngắt K2 khi không có Cx3 | phần V; 13XP1 = 0; 53XP1 = ±3 V | 50XP1 = ∓8 ± 0,2 V |
+| P24 | Đóng K2 khi có Cx3 | phần V; 13XP1 = 5 V; 54XP1 = ±3 V | 49XP1 = ∓8 ± 0,2 V |
 
-Mỗi bước chờ ổn định 250 ms (tạm). Bài chi tiết (bước, `wait_ms`, `basis`): `benches/a45/tests.yaml`. Các bài dùng bo
-matrix 7–9 chỉ chạy được trên mạch thật sau khi firmware CPU đã sửa (mục 11).
+Mỗi bước chờ ổn định 250 ms (tạm). Bài chi tiết (bước, `wait_ms`, `meter`, `basis`): `benches/a45/tests.yaml`.
 
 ## 11. Yêu cầu đối với firmware
 
@@ -508,20 +452,18 @@ thì CPU không gửi Modbus tới để không tốn thời gian vòng lặp.
 | 1 | bo switch | `SW01`, `SW02` (9–10) | — | không lắp, **không gửi** |
 | 3 | RLPW | `Power` (15) | FC06 reg 0 | có |
 | 4 | bo HMI | — | — | không lắp, **không gửi** |
-| 6 | RLMatrix 1 | `Matrix[2]` (21–22) | FC16 reg 0–1 | có |
-| 7 | RLMatrix 2 | `Matrix2[2]` (23–24) | FC16 reg 0–1 | có |
-| 8 | RLMatrix 3 | `Matrix3[2]` (25–26) | FC16 reg 0–1 | có |
-| 9 | RLMatrix 4 | `Matrix4[2]` (27–28) | FC16 reg 0–1 | có |
-| 10 | RLMUX 1 | `MUX` (11) | FC06 reg 0 | có (đo XP1 → ADC3/ADC4) |
-| 11 | RLMUX 2 | `MUX2` (12) | FC06 reg 0 | có (chọn pha cho module đo áp AC) |
-| 12 | RLMUX 3 | `MUX3` (13) | FC06 reg 0 | dự phòng |
-| 13 | RLMUX 4 | `MUX4` (14) | FC06 reg 0 | dự phòng |
-| 5 ❓ | Module đo dòng AC | — | CPU đọc (FC03/04 ❓) | có → DI `I_AC` |
-| 14 ❓ | Module đo dòng DC (+27 V) | — | CPU đọc | có → DI `I_DC` |
-| 15 ❓ | Module đo áp AC | — | CPU đọc | có → DI `U_AC` |
+| 6 | RLMatrix 1 | `Matrix[2]` (21–22) | FC16 reg 0–1 | có (lệnh mức, xung) |
+| 7 | RLMatrix 2 | `Matrix2[2]` (23–24) | FC16 reg 0–1 | có (mức 0 phần V) |
+| 8 | RLMatrix 3 | `Matrix3[2]` (25–26) | FC16 reg 0–1 | không lắp, tắt `USE_*` |
+| 9 | RLMatrix 4 | `Matrix4[2]` (27–28) | FC16 reg 0–1 | không lắp, tắt `USE_*` |
+| 10 | RLMUX 1 | `MUX` (11) | FC06 reg 0 | có (phân phối DAC tới XP1) |
+| 11 | RLMUX 2 | `MUX2` (12) | FC06 reg 0 | có (đo XP1 → `ADC0_val`/`ADC1_val`) |
+| 12 | RLMUX 3 | `MUX3` (13) | FC06 reg 0 | không lắp, tắt `USE_*` |
+| 13 | RLMUX 4 | `MUX4` (14) | FC06 reg 0 | không lắp, tắt `USE_*` |
+| 5, 14, 15 | Module đo qua CPU (FW-13) | — | — | **Đã bỏ 2026-12-14** (CPU không đọc mô-đun): 16 mô-đun nằm trên bus RS485 riêng của PC (mục 9.5) |
 
-- Module đo dùng **chung bus USART1** với các bo con (người dùng chốt 2026-11-25). ❓ Slave ID 5, 14, 15 là đề xuất;
-  giao thức, thanh ghi và mã hóa số đo của từng module lấy theo tài liệu module.
+- Phương án module đo chung bus USART1 (2026-11-25) đã thay bằng bus RS485 riêng của PC (2026-12-13); DI 13–19 (`I_AC`…`Cnt_U_AC`)
+  đã bỏ khỏi firmware và phần mềm PC ngày 2026-12-14, giữ chỗ dự phòng `Reserved13…19` (luôn 0) để địa chỉ phía sau không đổi.
 - **Ràng buộc firmware:** mọi slave ID trên USART1 phải **< 16**. Firmware CPU dùng ID làm chỉ số các mảng
   `Error_M`, `ReceivedFrame`, `ReceivedData` có kích thước `MB_MASTER_TOTAL_SLAVE_NUM = 16` (`mbconfig.h`); ID ≥ 16 ghi
   tràn RAM. ID còn trống: 2, 5, 14, 15.
@@ -549,8 +491,7 @@ kiểm index từng trường lúc biên dịch: đạt). Chỉ 4 file:
   viết cứng (DataO1, DataO2, CDT) đổi sang `DO_IDX`.
 - `Src/stm32f4xx_it.c`: 2 index viết cứng (DataO4, DataO5) đổi sang `DO_IDX`.
 
-**Chưa làm trong firmware:** đọc 3 module đo thật (FW-13: chưa có giao thức module; tạm `MODULE_PLACEHOLDER 1` gán
-`I_AC`, `I_DC`, `U_AC` = giá trị chuẩn theo bit `Power`, `MeasValid` = 7, bộ đếm tăng mỗi vòng — **không phải số đo**); watchdog (FW-15); ADC theo mV (FW-16). Đường HMI khi `Mode ≠ 1` (`HMI_processing`) giữ nguyên.
+**Chưa làm trong firmware:** watchdog (FW-15); ADC theo mV (FW-16). Đường HMI khi `Mode ≠ 1` (`HMI_processing`) giữ nguyên.
 
 | Index | Tên | Ý nghĩa / bo nhận | PC ghi? |
 |---|---|---|---|
@@ -596,18 +537,12 @@ viết cứng nên chỉ cần đổi struct. PC đọc một lượt index 1–
 | 10 | `ADC3_val` | ±12 V (RLMUX 1 / MUX1) | `int16` × 0,001 V nếu làm FW-16, nếu không × 0,01 V |
 | 11 | `ADC4_val` | ±7,5 V (RLMUX 1 / MUX2) | như trên |
 | 12 | `Ohm_val` | điện trở | 2 bit đơn vị + 14 bit giá trị |
-| **13** | **`I_AC`** | dòng AC 1 pha (module ID 5 ❓, `MOD_I_AC_add`) | `int16`, mA |
-| **14** | **`I_DC`** | dòng DC nguồn +27 V (module ID 14 ❓, `MOD_I_DC_add`) | `int16`, mA |
-| **15** | **`U_AC`** | áp AC pha đang chọn trên RLMUX 2 (module ID 15 ❓, `MOD_U_AC_add`) | `int16`, 0,01 V |
-| **16** | **`MeasValid`** | bit 0 = `I_AC`, bit 1 = `I_DC`, bit 2 = `U_AC` hợp lệ (lần đọc module gần nhất thành công) | bit |
-| **17** | **`Cnt_I_AC`** | tăng 1 mỗi lần đọc module dòng AC thành công | `uint16`, quay vòng |
-| **18** | **`Cnt_I_DC`** | như trên, module dòng DC | `uint16` |
-| **19** | **`Cnt_U_AC`** | như trên, module áp AC | `uint16` |
+| 13–19 | `Reserved13…Reserved19` | dự phòng, luôn 0 (khối số đo module qua CPU đã bỏ 2026-12-14; giữ chỗ để địa chỉ không đổi) | |
 | 20 | `DIN` | 10 chân DIN | bit |
 | 21–25 | `DataI1…DataI5` | encoder, SSI | |
 | 26 | `CDN` | dự phòng | |
 | 27–49 | `DataR1[5]`, `DataR2[5]`, `DataR3[8]`, `DataR4[5]` | chuỗi nhận 4 cổng RS422 | |
-| **50** | **`BoardErr`** | 1 = thiết bị không trả lời ở vòng gần nhất (chỉ xét bo đang gửi theo cờ `USE_*`). bit 0 RLPW; 1–4 RLMatrix 1–4; 5–8 RLMUX 1–4; 9 module I_AC; 10 module I_DC; 11 module U_AC (9–11 đặt khi `Meas_ok` thiếu bit tương ứng; với `MODULE_PLACEHOLDER 1` luôn 0) | bit |
+| **50** | **`BoardErr`** | 1 = thiết bị không trả lời ở vòng gần nhất (chỉ xét bo đang gửi theo cờ `USE_*`). bit 0 RLPW; 1–4 RLMatrix 1–4; 5–8 RLMUX 1–4 (bit 9–11 module đã bỏ 2026-12-14). PC chỉ hiển thị, không xét | bit |
 | **51** | **`LoopCnt`** | đếm vòng lặp chính (PC tính chu kỳ vòng lặp, biết số đo đã mới hơn lệnh) | `uint16`, quay vòng |
 | **52** | **`ModeEcho`** | `Mode` CPU đang áp dụng thật (`Modbus_DO.Mode`); sau khi CPU reset = 0 | |
 | **53** | **`BootId`** | số ngẫu nhiên (RNG phần cứng) lấy mỗi lần CPU khởi động, khác 0: PC phát hiện CPU reset giữa lượt | `uint16` |
@@ -632,9 +567,11 @@ lượt, trạng thái đầu ra "chưa biết" (KN-10). `BoardErr` PC không x�
 | FW-10 | Mảng DO/DI 64 word theo bản đồ 11.2, 11.3; `REG_HOLDING_NREGS` = kích thước mảng (không ghi đè RAM) | **Đã sửa** |
 | FW-11 | Mỗi vòng gửi `Matrix2..4` tới ID 7, 8, 9 (FC16) và `MUX` tới ID 10, `MUX2..4` tới ID 11, 12, 13 (FC06); chỉ gửi tới bo đang dùng (cờ build `USE_*`) | **Đã sửa** |
 | FW-12 | Không gửi tới bo switch (ID 1) và HMI (ID 4) khi `Mode = 1` | **Đã sửa** |
-| FW-13 | Đọc 3 module đo trên USART1 mỗi vòng (hoặc mỗi N vòng ❓), giải mã vào `I_AC`, `I_DC`, `U_AC`, cập nhật `MeasValid`, bộ đếm và bit 9–11 của `BoardErr` | Khung đã có 2026-11-25: `Module_update()`, biến `Meas_*`; tạm `MODULE_PLACEHOLDER = 1` (giá trị chuẩn, KHÔNG phải số đo); chờ giao thức module |
+| FW-13 | Đọc 3 module đo trên USART1 vào `I_AC`, `I_DC`, `U_AC`, `MeasValid`, bộ đếm, `BoardErr` bit 9–11 | **Bỏ 2026-12-14**: mô-đun đo do PC đọc trên bus RS485 riêng; đã xóa `Module_update()`, `MODULE_PLACEHOLDER`, DI 13–19 thành dự phòng |
 | FW-14 | Cập nhật `BoardErr` (bo con) từ `Error_M`, `LoopCnt`, `ModeEcho`, `BootId` | **Đã sửa** |
 | FW-15 | Watchdog: mất lệnh PC quá N giây ❓ → về an toàn (mọi rơ-le nhả); khởi động không tự bật VDD1–3 (`Power` bit 7–9) | Chưa làm (Nên) |
+| FW-19 | **A45: bỏ HMI**: khi `Mode ≠ 1` không gọi `HMI_processing()`, về an toàn (`Power = 0`, `DOUT = 0`, `DataO4 = 0`, `DAC_val = 0`, `MUX…MUX4 = 0x1F1F`, `Matrix* = 0`); tắt `USE_*` của RLMatrix 3–4, RLMUX 3–4. Bắt buộc trước khi đấu AC (bit 7–9 nay là rơ-le AC) | Người dùng làm |
+| FW-20 | **A45: DAC ±3 V, ADC đúng dải**: hàn lại bo CPU (DAC G = 3, ±4,35 V; VOL1 100k/13k; VOL2 100k/47k; V_ref = 3,3/2), firmware đổi hằng số (`1.65`, `/100/3.0`, H 7.692 / 2.128), giữ đơn vị 0,01 V | Firmware đã sửa 2026-12-16; chờ hàn + nạp + hiệu chuẩn |
 | FW-16 | ADC3, ADC4 gửi `V × 1000` (mV) thay cho `V × 100` để đủ độ phân giải cho chân nhỏ (dung sai ±0,05 V) | Chưa làm ❓ |
 | FW-18 | Bản đồ gom nhóm (mục 11.2): giữ `Null`/`Mode`/`Plan` ở 0–2; 5 index viết cứng đổi sang `DO_IDX(tên)` | **Đã sửa** |
 
@@ -642,10 +579,10 @@ lượt, trạng thái đầu ra "chưa biết" (KN-10). `BoardErr` PC không x�
 
 | Mã | Tiêu chí | Trạng thái |
 |---|---|---|
-| NT-01 | Toàn bộ test tự động đạt sau khi gỡ Test Modbus, UART, D02, D03; profile A45 và cấu hình thứ hai không lỗi | Chưa (sau khi sửa) |
+| NT-01 | Toàn bộ test tự động đạt sau khi gỡ Test Modbus, UART, D02, D03; profile A45 và cấu hình thứ hai không lỗi | Đạt 2026-12-10 (141/141 test) |
 | NT-02 | Mô phỏng tự động 24/24 PASS với bản đồ CPU mới; kịch bản lỗi cho ERROR/BLOCKED đúng | Chưa (sau khi sửa) |
 | NT-03 | Trên mạch thật: D01 PASS | Chưa |
-| NT-04 | Rơ-le RLPW, điểm giao 4 RLMatrix, kênh RLMUX, DAC, ADC đã kiểm bằng thiết bị đo ngoài (người dùng tự kiểm, ngoài phần mềm) | Chưa |
+| NT-04 | Rơ-le RLPW, điểm giao RLMatrix, kênh RLMUX, mô-đun đo, DAC, ADC đã kiểm bằng thiết bị đo ngoài (người dùng tự kiểm, ngoài phần mềm) | Chưa |
 | NT-05 | Chạy P01–P24 trên khối thật, so với kết quả đo tay | Chưa |
 | NT-06 | Thử rút cáp, timeout, mất nguồn CPU giữa lượt: phần mềm báo đúng, không tự gửi lại | Chưa |
 | NT-07 | Biên bản kiểm tra xuất đúng mẫu ❓ | Chưa |
@@ -655,18 +592,18 @@ lượt, trạng thái đầu ra "chưa biết" (KN-10). `BoardErr` PC không x�
 **Đã có:** toàn bộ luồng chạy bài trên COM ảo; COM thật có cổng chặn; lưu phiên; validator profile; test tự động.
 
 **Chưa có / giới hạn:**
-- Chưa chạy bài đo nào trên mạch thật; phần cứng chưa đi dây; firmware CPU và ID bo con chưa sửa.
-- Chỉ một mức DAC tại một thời điểm; tiêu chí chỉ có `nominal ± tolerance` (và trị tuyệt đối); bo matrix chỉ bố cục
-  `out*8+in`.
-- Lịch sử, xuất biên bản, Tổng quan, đăng nhập thật chưa có.
+- Chưa chạy bài đo nào trên mạch thật; phần cứng chưa đi dây theo bảng 2026-12-13; firmware CPU chưa bỏ HMI; ID bo con
+  và địa chỉ mô-đun đo chưa đặt.
+- Chỉ một mức DAC tại một thời điểm; tiêu chí chỉ có `nominal ± tolerance` (và trị tuyệt đối).
+- Mô-đun đo: hệ số × 0,01, dấu nguồn âm, tiêu chí TS2 là tạm; dòng khởi động đo bằng giá trị lớn nhất 3 s (mô-đun đo
+  hiệu dụng, đáp ứng < 200 ms, không bắt được đỉnh thật).
+- Đăng nhập thật chưa có (Lịch sử, biên bản Excel/PDF, in, Tổng quan có từ 2026-12-15).
 - Giao thức A45 v1 cũ (adapter `mock`, UART) đã gỡ khỏi phần mềm ngày 2026-12-10.
 
 **Câu hỏi chờ người dùng quyết định** ❓
-- Module đo (chung USART1): slave ID (đề xuất 5, 14, 15; bắt buộc < 16), giao thức/thanh ghi của module, thời gian cập nhật của module đo
-  áp (để đặt `settle_ms`).
-- ADC gửi mV (FW-16) hay giữ 0,01 V.
+- Thang đo thật từng mô-đun (nếu > 300 thì đổi `scale` của mô-đun đó sang 0,1); dấu nguồn âm; tiêu chí TS2.
 - Chế độ bằng tay: sau mỗi bài P03–P24 giữ nguồn hay ngắt (CB-16).
-- Hệ số hiệu chuẩn DAC; rơ-le matrix chịu dòng lệnh 27 V / 5 V; 4XP1 cấp khi nào.
+- Hệ số hiệu chuẩn DAC.
 - Bài đo trên mạch thật có bắt buộc D01 PASS trước không (MT-02).
 - Sau khi bỏ Test Modbus, có giữ nút **Về an toàn** ở màn hình chính (CB-13) và chức năng ghi thanh ghi thô ở hộp thoại
   "Hai mảng STM32" (KN-08) không.
@@ -686,4 +623,5 @@ Tổng hợp các mục **Cần sửa / Bỏ** ở trên, theo thứ tự đề 
 | 6 | Phân bổ lại RLPW: AC 36 V × 3, AC 22 V × 3, +27, +15, −15 V; bỏ ±12, ±5 V khỏi profile; liên động nhóm 3 pha | AT-05, mục 9.3, P01, P02 | `hardware.json`, `system.json` (tín hiệu), `1101k.json`, `mock.json` |
 | 7 | Giữ nguồn qua các bài: tách an toàn tín hiệu / an toàn toàn bộ, điều kiện nguồn cho P03–P24, hiển thị trạng thái nguồn, nút Ngắt nguồn | CB-14 đến CB-18, AT-03, HT-10 | `backend.py`, `device.py`, `profiles.py` (schema), `1101k.json` (`sequences`), giao diện, test |
 | 8 | Số đo từ module ngoài (`I_AC`, `I_DC`, `U_AC`) đọc qua DI; đo áp 3 pha bằng chọn kênh RLMUX 2 + thời gian ổn định riêng từng số đo; phân bổ MUX1 → ADC3, MUX2 → ADC4 | mục 9.5, 11.3, FW-13, FW-14, FW-16 | `hardware.json` (`inputs`), `protocol.py`, `profiles.py`, `simulator.py` — **sau khi chốt firmware CPU** |
+| 8b | **Đã làm 2026-12-13, thay việc 8 cho A45**: đấu dây mới (mục 9): RLPW 11 rơ-le với `selectors` (chọn 36/22 V + đóng/cắt), RLMatrix hàng = nguồn (`layout='in*8+out'`), DAC qua RLMUX 1 (`dac_mux`), nguồn có `enable` (xung `DataO4`, 5 V `DOUT`), ADC qua RLMUX 2; bus RS485 thứ hai cho 16 mô-đun đo (ô **COM đo**, `Meter`, `MeterLink`, bước `meter`, tự kiểm tra D02); 24 bài theo `Bai_do` | mục 9, 10 | `hardware_spec.py`, `protocol.py`, `profiles.py`, `device.py`, `backend.py`, `simulator.py`, `connection_bar.py`, `benches/a45/*`, test |
 | 9 | Cập nhật tài liệu `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `PROGRESS.md` cho khớp | — | tài liệu |
