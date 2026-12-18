@@ -83,7 +83,7 @@ HARDWARE = Bench(
     # Baud: người dùng đặt mọi mô-đun 115200 bps (2026-12-15); vẫn chọn được ở hàng MÔ-ĐUN ĐO.
     meter_bus=MeterBus(baudrate=115200, parity='N', stop_bits=1, timeout_ms=500, rounds=3),
     measures=(
-        Meter('ac_u_a', 'Điện áp pha A (XP1-33)', 'V', address=21, register=14, scale=0.01, offset=0, signed=True, settle_ms=500, installed=True),
+        Meter('ac_u_a', 'Điện áp pha A (XP1-33)', 'V', address=21, register=14, scale=0.01, offset=0, signed=True, settle_ms=500, installed=False),
         Meter('ac_u_b', 'Điện áp pha B (XP1-20)', 'V', address=22, register=14, scale=0.01, offset=0, signed=True, settle_ms=500, installed=False),
         Meter('ac_u_c', 'Điện áp pha C (XP1-21)', 'V', address=23, register=14, scale=0.01, offset=0, signed=True, settle_ms=500, installed=False),
         Meter('ac_i_a', 'Dòng pha A', 'A', address=31, register=14, scale=0.01, offset=0, signed=True, settle_ms=500, installed=False),
