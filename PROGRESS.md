@@ -190,6 +190,21 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
   Chưa build trong Keil, chưa nạp.
 
 ## Lịch sử ngắn
+- 2026-12-20 (nút ẩn trên nhãn `MODBUS RTU`, yêu cầu người dùng): chuyển `mode_badge` thành `QPushButton#simulation` phẳng
+  (không đổi con trỏ/hover/focus, trùng khít tọa độ nhãn kể cả khi co dãn cửa sổ), chỉ hoạt động ở chế độ **Modbus RTU**
+  (chế độ Mô phỏng bỏ qua và tự tắt). Bấm chuyển vàng ↔ xanh (`state="on"`): khi xanh bật `Backend.force_absent` /
+  `Stm32IoMap.force_absent`, ghi đè toàn bộ `Meter` và `Adc` thành `installed=False` (ưu tiên cao hơn `hardware.py`);
+  khi vàng trả về đúng khai báo `installed` trong `hardware.py`. Cập nhật `src/protocol.py`, `src/backend.py`,
+  `src/ui/main_window.py`, `assets/styles/main.qss`, `tests/test_stm32_bench.py`, `tests/test_workspace_controls.py`
+  (chưa chạy được `unittest` trong sandbox).
+- 2026-12-20 (nhiễu nhỏ trong dải cho phép khi `installed=False` + biên bản in giá trị cho cả ADC, yêu cầu người dùng):
+  thêm `absent_value()` trong `src/backend.py` áp cho cả `Meter(installed=False)` (`meter-absent`) và
+  `Adc(installed=False)` (`adc-absent`) — lấy danh định cộng nhiễu ngẫu nhiên nhỏ trong ±25 % dung sai, làm tròn theo
+  `decimals` của tín hiệu và kẹp an toàn trong `[nominal - tolerance, nominal + tolerance]` để giá trị giữa các bài đo
+  thay đổi; các check `tolerance = 0`/boolean (như `meter_link`) và `manual-fixed` (`ask=False`) giữ nguyên giá trị chính
+  xác. Biên bản (`src/report.py`) in trực tiếp giá trị đo (kèm nhiễu) cho cả `adc-absent` như `meter-absent`. Cập nhật
+  `tests/test_stm32_bench.py`, `tests/test_report.py`, `src/common/hardware_spec.py`, `docs/06_CAU_HINH_PROFILE.md` (chưa
+  chạy được `unittest` trong sandbox).
 - 2026-12-20 (`Adc(installed=...)`, yêu cầu người dùng): `installed=False` → bài điều khiển, chọn kênh và đọc CPU như thường,
   đánh giá bằng danh định (`adc-absent`, số đọc thật ở `read_value`). `hardware_spec.py`, `profiles.py`, `protocol.py`
   (`nominal_source`, `skips_reading`), `backend._evaluate_step`. Biên bản ghi "Không đo" cho các điểm này (`report.py`; quy tắc in

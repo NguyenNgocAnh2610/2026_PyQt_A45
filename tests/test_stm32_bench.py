@@ -12,6 +12,7 @@ The default matrix layout (sources on columns), a DAC on a matrix input and an
 ADC behind a second RLMUX are covered on a small bench folder (``cpu_profile``).
 """
 from pathlib import Path
+import random
 import tempfile
 import time
 import unittest
@@ -23,7 +24,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from src.backend import Backend, evaluate
+from src.backend import Backend, absent_value, evaluate
 from src.common.hardware_spec import Relay
 from src.common.profiles import ProfileError, validate_profile, stm32_io_map
 from tests.bench_profiles import load_profile
@@ -847,15 +848,20 @@ class Stm32RunnerTests(RunnerBase):
         attempt = self.run_test(b, 'P02')
         self.assertEqual(attempt['status'], 'PASS', attempt.get('reason'))
         rows = {m['signal']: m for m in attempt['measurements']}
-        self.assertEqual((rows['dc_u_n10']['value'], rows['dc_u_n10']['quality']), (-10.24, 'default'))
-        self.assertEqual((rows['dc_i_n10']['value'], rows['dc_i_p5']['value']), (1.37, 1.37))
+        self.assertEqual(rows['dc_u_n10']['quality'], 'default')
+        self.assertGreaterEqual(rows['dc_u_n10']['value'], -10.24 - 1.024)
+        self.assertLessEqual(rows['dc_u_n10']['value'], -10.24 + 1.024)
+        for sid in ('dc_i_n10', 'dc_i_p5'):
+            self.assertEqual(rows[sid]['quality'], 'default')
+            self.assertGreaterEqual(rows[sid]['value'], 1.37 - 0.2)
+            self.assertLessEqual(rows[sid]['value'], 1.37 + 0.2)
         self.assertEqual((rows['dc_i_p5']['source'], rows['dc_i_p5']['reason']), ('meter-absent', 'Trong giới hạn'))
         self.assertEqual(rows['dc_u_p27']['quality'], 'valid')
         self.assertTrue(attempt.get('defaults_used'))
         self.assertNotIn('dc_u_n10', b.device.io_map.meter_addresses())
 
     def test_adc_not_installed_drives_and_reads_but_records_nominal(self):
-        # User 2026-12-20: same control and reads, only the judged value is the nominal.
+        # User 2026-12-20: same control and reads, only the judged value is nominal + small in-tolerance noise.
         def run(absent):
             profile = fast()
             for sid in ('xp1_50', 'xp1_49'):
@@ -873,7 +879,9 @@ class Stm32RunnerTests(RunnerBase):
         writes = lambda a: [t['writes'] for t in a['transactions']]
         self.assertEqual(writes(p07), writes(ref))  # Identical control.
         for m, r in zip(p07['measurements'], ref['measurements']):
-            self.assertEqual((m['value'], m['quality'], m['source']), (m['nominal'], 'default', 'adc-absent'))
+            self.assertEqual((m['quality'], m['source']), ('default', 'adc-absent'))
+            self.assertGreaterEqual(m['value'], m['nominal'] - m['tolerance'])
+            self.assertLessEqual(m['value'], m['nominal'] + m['tolerance'])
             self.assertAlmostEqual(m['read_value'], r['value'], places=6)  # The CPU was read.
             self.assertNotIn('read_value', r)
         self.assertTrue(p07['defaults_used'])
@@ -881,6 +889,62 @@ class Stm32RunnerTests(RunnerBase):
         broken.hardware['stm32_io']['inputs']['xp1_50']['installed'] = 'no'
         with self.assertRaises(ProfileError):
             validate_profile(broken)
+
+    def test_absent_value_adds_in_tolerance_noise_and_keeps_exact_when_not_applicable(self):
+        rng = random.Random(42)
+        cases = [
+            ({'nominal': -10.24, 'tolerance': 1.024}, {'kind': 'number', 'decimals': 2}),
+            ({'nominal': 1.37, 'tolerance': 0.2, 'absolute': True}, {'kind': 'number', 'decimals': 2}),
+            ({'nominal': 0.134, 'tolerance': 0.05}, {'kind': 'number', 'decimals': 3}),
+            ({'nominal': 0, 'tolerance': 0.2}, {'kind': 'number', 'decimals': 3}),
+            ({'nominal': 5.0, 'tolerance': 0.001}, {'kind': 'number', 'decimals': 2}),
+        ]
+        now = time.monotonic()
+        for check, definition in cases:
+            values = [absent_value(check, definition, rng=rng) for _ in range(30)]
+            self.assertGreater(len(set(values)), 1)  # Varies across calls.
+            for value in values:
+                self.assertEqual(evaluate(check, Sample(value, now, 'default', 'adc-absent'), now, 5000)[0], 'PASS')
+                self.assertFalse(value == 0 and str(value) == '-0.0')
+        # Exact nominal preserved when tolerance is 0/missing or non-numeric (e.g. meter_link).
+        self.assertEqual(absent_value({'nominal': 1, 'tolerance': 0}, {'kind': 'boolean', 'decimals': 0}, rng=rng), 1)
+        self.assertEqual(absent_value({'nominal': 8.5, 'tolerance': 0}, {'kind': 'number', 'decimals': 3}, rng=rng), 8.5)
+        self.assertEqual(absent_value({'nominal': 8.5, 'tolerance': None}, {'kind': 'number', 'decimals': 3}, rng=rng), 8.5)
+        self.assertIsNone(absent_value({'nominal': None, 'tolerance': 0.2}, {'kind': 'number', 'decimals': 3}, rng=rng))
+
+    def test_force_absent_override_takes_precedence_over_hardware_installed_and_is_rtu_only(self):
+        profile = fast()  # All meters and ADCs have installed=True in fast().
+        b = Backend(profile, storage_dir=self.temp.name)
+        self.backends.append(b)
+        io = b.device.io_map
+        self.assertTrue(io.is_installed('dc_u_p27'))
+        self.assertTrue(io.is_installed('xp1_50'))
+        self.assertTrue(b.uses_meters(b.profile.tests))
+        self.assertTrue(bool(io.meter_addresses()))
+        # Enabling override before connecting (e.g. RTU selected on UI) forces all Meter & Adc to installed=False.
+        self.assertTrue(b.set_force_absent(True))
+        self.assertTrue(b.force_absent)
+        self.assertFalse(io.is_installed('dc_u_p27'))
+        self.assertFalse(io.is_installed('xp1_50'))
+        self.assertEqual(io.meter_addresses(), {})
+        self.assertEqual(io.nominal_source('dc_u_p27'), 'meter-absent')
+        self.assertEqual(io.nominal_source('meter_link'), 'meter-absent')
+        self.assertEqual(io.nominal_source('xp1_50'), 'adc-absent')
+        self.assertIsNone(io.nominal_source('diag_link'))
+        self.assertFalse(b.uses_meters(b.profile.tests))
+        self.assertFalse(b.uses_meters(b.profile.diagnostics))
+        # Turning override off restores hardware.py declarations.
+        self.assertTrue(b.set_force_absent(False))
+        self.assertTrue(io.is_installed('dc_u_p27'))
+        self.assertTrue(io.is_installed('xp1_50'))
+        self.assertTrue(b.uses_meters(b.profile.tests))
+        # Simulation mode clears override on connect and refuses enabling it while connected in mock.
+        b.set_force_absent(True)
+        b.connect_device()
+        self.wait(lambda: b.can_start)
+        self.assertFalse(b.force_absent)
+        self.assertFalse(b.set_force_absent(True))
+        self.assertFalse(b.force_absent)
 
     def test_manual_entry_declared_not_asked_records_nominal_without_prompt(self):
         # User 2026-12-14: P01 frequencies are not entered; the nominal is recorded.

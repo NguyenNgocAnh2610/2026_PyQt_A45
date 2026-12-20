@@ -390,6 +390,25 @@ class WorkspaceControlsTests(unittest.TestCase):
                 window.connection_bar.adapter.setCurrentIndex(1)
                 self.assertEqual(window.mode_badge.text(), 'MODBUS RTU')
                 self.assertIn('MODBUS RTU', window.windowTitle())
+                self.assertEqual(window.mode_badge.property('state'), 'off')
+                self.assertFalse(backend.force_absent)
+                # Hidden button on MODBUS RTU toggles green/yellow and force_absent in RTU mode only.
+                window.mode_badge.click()
+                self.assertTrue(backend.force_absent)
+                self.assertEqual(window.mode_badge.property('state'), 'on')
+                window.mode_badge.click()
+                self.assertFalse(backend.force_absent)
+                self.assertEqual(window.mode_badge.property('state'), 'off')
+                # Switching back to simulation clears override and ignores clicks on the badge.
+                window.mode_badge.click()
+                self.assertTrue(backend.force_absent)
+                window.connection_bar.adapter.setCurrentIndex(0)
+                self.assertEqual(window.mode_badge.text(), 'MÔ PHỎNG')
+                self.assertFalse(backend.force_absent)
+                self.assertEqual(window.mode_badge.property('state'), 'off')
+                window.mode_badge.click()
+                self.assertFalse(backend.force_absent)
+                self.assertEqual(window.mode_badge.property('state'), 'off')
                 self.assertEqual(window.monitor.channels, tuple(backend.monitor_channels))
             finally:
                 for box in list(window._messages.values()):

@@ -3,12 +3,11 @@
 Excel (`src/report_xlsx.py`) và PDF (`src/report_pdf.py`) dùng chung kết quả ``build_report``. Không rẽ nhánh theo
 giá thử hay mã bài: tên khối, nhóm, nhãn, đơn vị, số lẻ lấy từ bản sao cấu hình lưu trong phiên.
 
-Quyết định người dùng 2026-12-15: giá trị danh định thay cho số đo (bỏ trống ô nhập, mô-đun chưa gắn) in như số đo,
-không ghi chú; lượt mô phỏng có dòng "KẾT QUẢ MÔ PHỎNG"; lượt tự kiểm tra giá thử không xuất biên bản.
+Quyết định người dùng 2026-12-15 (mở rộng 2026-12-20 cho cả ``Adc(installed=False)``): giá trị danh định thay cho số
+đo (bỏ trống ô nhập, mô-đun/ADC chưa gắn) in trực tiếp như số đo, không ghi chú; lượt mô phỏng có dòng
+"KẾT QUẢ MÔ PHỎNG"; lượt tự kiểm tra giá thử không xuất biên bản.
 Bổ sung 2026-12-15: chỉ in thông tin cần thiết — tên tín hiệu bỏ phần ngoặc giải thích (chân giắc, ghi chú), không
 thêm "(bước N)"/"(trị tuyệt đối)", thời gian kiểm tra dạng ngắn "giờ ngày/tháng/năm", không in mã phiên/giờ xuất.
-Kênh ADC khai báo ``installed=False`` (2026-12-20): số CPU đọc được không dùng để đánh giá nên biên bản ghi "Không đo",
-không in giá trị danh định như số đo.
 """
 from datetime import datetime
 import re
@@ -19,7 +18,6 @@ from src.common.config import REPORT_DIR, REPORT_TEMPLATE, SETTINGS_ORGANIZATION
 from src.common.testing import Mode
 
 SIMULATION_MARK = 'KẾT QUẢ MÔ PHỎNG'
-NOT_MEASURED = 'Không đo'
 # Cột bảng kết quả (tiêu đề, mm): dùng chung cho Excel và PDF; tổng = vùng in A4 trừ lề trái 30, phải 15 mm.
 COLUMNS = (('STT', 11), ('BÀI KIỂM TRA', 52), ('DANH ĐỊNH', 21), ('GIỚI HẠN MIN', 16), ('GIỚI HẠN MAX', 16),
            ('GIÁ TRỊ ĐO', 26), ('KẾT QUẢ', 23))
@@ -138,10 +136,6 @@ def _with_unit(text, unit):
     return f'{text} {unit}' if text and unit else text
 
 
-def _not_measured(m):
-    return m.get('source') == 'adc-absent'
-
-
 def _latest_attempts(session):
     """Lần chạy cuối của mỗi bài (bỏ PAUSED), theo thứ tự chạy lần đầu."""
     latest = {}
@@ -151,9 +145,7 @@ def _latest_attempts(session):
     return latest
 
 
-def default_conclusion(verdict, unmeasured=0):
-    if verdict == 'PASS' and unmeasured:
-        return f'Chưa đủ căn cứ kết luận ({unmeasured} điểm không đo).'
+def default_conclusion(verdict):
     return 'Đạt yêu cầu kỹ thuật.' if verdict == 'PASS' else 'Không đạt yêu cầu kỹ thuật.'
 
 
@@ -162,9 +154,7 @@ def default_info(session, settings, username=None):
     saved = dict(session.get('report') or {})
     info = {key: '' for key, _ in SESSION_FIELDS}
     info['nguoi_kiem_tra'] = settings.last_operator(username or session.get('operator') or '')
-    info['ket_luan'] = default_conclusion(
-        session.get('verdict'),
-        sum(_not_measured(m) for a in _latest_attempts(session).values() for m in a.get('measurements', [])))
+    info['ket_luan'] = default_conclusion(session.get('verdict'))
     info.update({k: v for k, v in saved.items() if k in info})
     return info
 
@@ -213,8 +203,6 @@ def _measurement_cells(m, signal):
         lower, upper = number(nominal - tolerance, limit_places), number(nominal + tolerance, limit_places)
     nominal_text = _with_unit(number(nominal, limit_places), unit) if isinstance(nominal, (int, float)) else ''
     value_text = _with_unit(number(value, value_places), unit) if isinstance(value, (int, float)) else '—'
-    if _not_measured(m):
-        value_text = '—'
     return nominal_text, lower, upper, value_text
 
 
@@ -236,8 +224,6 @@ def report_rows(session):
         name = attempt.get('name') or test.get('name', test_id)
         result = RESULT_TEXT.get(attempt.get('status'), attempt.get('status', ''))
         measurements = attempt.get('measurements', [])
-        if attempt.get('status') == 'PASS' and any(_not_measured(m) for m in measurements):
-            result = NOT_MEASURED  # Bài còn điểm không đo thì không ghi "Đạt".
         labels = [signal_name(signals.get(m['signal'], {}).get('label', m['signal'])) for m in measurements]
         if len(measurements) == 1:
             m = measurements[0]
@@ -251,8 +237,7 @@ def report_rows(session):
             cells = _measurement_cells(m, signals.get(m['signal'], {}))
             rows.append(dict(kind='item', stt=f'{number_in_group}.{index}', name=label, nominal=cells[0],
                              min=cells[1], max=cells[2], value=cells[3],
-                             result=NOT_MEASURED if _not_measured(m)
-                             else RESULT_TEXT.get(m.get('status'), m.get('status', ''))))
+                             result=RESULT_TEXT.get(m.get('status'), m.get('status', ''))))
     return rows
 
 

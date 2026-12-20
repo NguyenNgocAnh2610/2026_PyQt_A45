@@ -1,4 +1,4 @@
-﻿"""Configurable workspace. Device state and verdicts belong to Backend."""
+"""Configurable workspace. Device state and verdicts belong to Backend."""
 from html import escape
 from pathlib import Path
 
@@ -98,8 +98,11 @@ class MainWindow(QMainWindow):
         self.app_title.setObjectName('appTitle')
         row.addWidget(self.app_title)
         row.addStretch()
-        self.mode_badge = QLabel()
+        self.mode_badge = QPushButton()
         self.mode_badge.setObjectName('simulation')
+        self.mode_badge.setFlat(True)
+        self.mode_badge.setFocusPolicy(Qt.NoFocus)
+        self.mode_badge.clicked.connect(self._toggle_force_absent)
         row.addWidget(self.mode_badge)
         user_label = QLabel(username)
         user_label.setObjectName('workspaceUser')
@@ -162,7 +165,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
         self._navigate(0)
-        self.connection_bar.mode_changed.connect(self.refresh)
+        self.connection_bar.mode_changed.connect(self._connection_mode_changed)
 
     def _workspace(self):
         page = QWidget()
@@ -447,6 +450,17 @@ class MainWindow(QMainWindow):
     def _configure(self):
         self.backend.configure(mode=self.mode_combo.currentText())
 
+    def _toggle_force_absent(self):
+        """Hidden toggle on the MODBUS RTU badge (RTU mode only)."""
+        if self.connection_bar.simulation_selected:
+            return
+        self.backend.set_force_absent(not self.backend.force_absent)
+
+    def _connection_mode_changed(self):
+        if self.connection_bar.simulation_selected and self.backend.force_absent:
+            self.backend.set_force_absent(False)
+        self.refresh()
+
     def _start(self):
         if self.backend.busy:
             if not self.backend.stopping:
@@ -617,6 +631,9 @@ class MainWindow(QMainWindow):
         badge = 'MÔ PHỎNG' if self.connection_bar.simulation_selected else mode_text.upper()
         self.mode_badge.setText(badge)
         self.mode_badge.setToolTip(self.connection_bar.status.text())
+        badge_state = 'on' if (not self.connection_bar.simulation_selected and self.backend.force_absent) else 'off'
+        if self.mode_badge.property('state') != badge_state:
+            set_state(self.mode_badge, badge_state)
         self.setWindowTitle(f"{APP_NAME} — {b.profile.system['name']} · {badge}")
         self.context_note.setText('DỮ LIỆU MÔ PHỎNG' if self.connection_bar.simulation_selected else f'{badge}\n{b.connection}')
         self.running_label.setText(b.message)

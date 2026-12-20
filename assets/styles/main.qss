@@ -8,7 +8,14 @@ QMainWindow#workspace QLabel#placeholderHint { color: #95acc3; font-size: 17px; 
 QMainWindow#workspace, QWidget#workspaceRoot { background: #091321; }
 QFrame#header { background: #101e30; border-bottom: 1px solid #283a50; }
 QMainWindow#workspace QLabel#appTitle { color: #f1f6fc; font-size: 22px; font-weight: 700; }
-QMainWindow#workspace QLabel#simulation { color: #efd29a; background: #302a21; border: 1px solid #5c4d33; border-radius: 6px; padding: 5px 9px; font-size: 15px; font-weight: 600; }
+QMainWindow#workspace QPushButton#simulation,
+QMainWindow#workspace QPushButton#simulation:hover,
+QMainWindow#workspace QPushButton#simulation:pressed,
+QMainWindow#workspace QPushButton#simulation:focus { color: #efd29a; background: #302a21; border: 1px solid #5c4d33; border-radius: 6px; padding: 5px 9px; min-height: 0px; font-size: 15px; font-weight: 600; }
+QMainWindow#workspace QPushButton#simulation[state="on"],
+QMainWindow#workspace QPushButton#simulation[state="on"]:hover,
+QMainWindow#workspace QPushButton#simulation[state="on"]:pressed,
+QMainWindow#workspace QPushButton#simulation[state="on"]:focus { color: #9bf5ce; background: #143329; border: 1px solid #2e8a66; }
 QMainWindow#workspace QLabel#connection { background: #162b3d; border: 1px solid #305269; border-radius: 8px; padding: 8px 12px; color: #b5deea; }
 QMainWindow#workspace QLabel#workspaceUser { color: #c1d2e3; padding: 0 8px; }
 QMainWindow#workspace QLabel#workspaceClock { color: #92a9c2; }

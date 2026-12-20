@@ -174,6 +174,7 @@ class Stm32IoMap:
         self.relay_registers = {self.address(register) for entry in self.outputs.values()
                                 for register, _ in self.points(entry)}
         self.hold_addresses = [self.address(name) for name in io.get('hold_registers', [])]
+        self.force_absent = False  # RTU-only runtime override: all Meter/Adc act as installed=False.
 
     def address(self, name):
         """DO index of a CPU register (KeyError if the firmware map lacks it)."""
@@ -564,11 +565,22 @@ class Stm32IoMap:
         """Inputs among ``signals`` read by the PC from its own RS485 meter bus."""
         return [sid for sid in signals if self._input(sid).get('kind') in ('meter', 'meter_link')]
 
+    def is_installed(self, sid):
+        """Effective ``installed`` flag for a ``meter`` or ``adc`` input.
+
+        ``force_absent=True`` (RTU hidden override) takes precedence over
+        ``hardware.py`` and treats every meter and ADC input as ``False``.
+        """
+        entry = self.inputs.get(sid) or {}
+        if self.force_absent and entry.get('kind') in ('meter', 'adc'):
+            return False
+        return entry.get('installed', True)
+
     def meter_addresses(self):
         """{meter input: slave address} of every meter fitted on the PC bus."""
         return {sid: entry['address'] for sid, entry in self.inputs.items()
                 if entry.get('kind') == 'meter' and entry['status'] != 'unsupported'
-                and entry.get('installed', True)}
+                and self.is_installed(sid)}
 
     def meter_absent(self, sid):
         """True for a meter declared ``installed=False`` and for the bus
@@ -576,7 +588,7 @@ class Stm32IoMap:
         never read; checks of them record their nominal value."""
         entry = self.inputs.get(sid) or {}
         if entry.get('kind') == 'meter':
-            return not entry.get('installed', True)
+            return not self.is_installed(sid)
         if entry.get('kind') == 'meter_link':
             return not self.meter_addresses()
         return False
@@ -591,7 +603,7 @@ class Stm32IoMap:
             return 'meter-absent'
         if entry.get('kind') == 'manual' and not entry.get('ask', True):
             return 'manual-fixed'
-        if entry.get('kind') == 'adc' and not entry.get('installed', True):
+        if entry.get('kind') == 'adc' and not self.is_installed(sid):
             return 'adc-absent'
         return None
 

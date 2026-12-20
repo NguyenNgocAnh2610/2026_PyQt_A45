@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import time
 import uuid
 import math
+import random
 
 from PySide6.QtCore import QObject, QTimer, Signal, QStandardPaths, QCoreApplication
 from pathlib import Path
@@ -20,6 +21,39 @@ from src.common.stm32 import Stm32RegisterBanks
 from src.protocol import stm32_write_words, decode_stm32, register_words
 from src.device import Device
 from src.storage import SessionStore, delete_session_file, write_session
+
+
+ABSENT_NOISE_RATIO = 0.25  # Small jitter (≤ 25% of tolerance) for installed=False channels.
+
+
+def absent_value(check, definition=None, rng=None):
+    """Nominal value with small random jitter strictly inside ``[nominal - tolerance, nominal + tolerance]``.
+
+    Used when a ``Meter`` or ``Adc`` is declared ``installed=False`` so repeated
+    measurements vary across tests while remaining inside the allowed band.
+    Non-numeric checks, zero/missing tolerances, and missing nominals stay exact.
+    """
+    nominal, tolerance = check.get("nominal"), check.get("tolerance")
+    if (nominal is None or tolerance is None
+            or isinstance(nominal, bool) or isinstance(tolerance, bool)
+            or not (math.isfinite(nominal) and math.isfinite(tolerance))
+            or tolerance <= 0
+            or (definition or {}).get("kind", "number") != "number"):
+        return nominal
+    span = tolerance * ABSENT_NOISE_RATIO
+    decimals = max(0, int((definition or {}).get("decimals", 2)))
+    while decimals < 6 and 0.5 * (10 ** -decimals) >= span:
+        decimals += 1
+    gen = rng if rng is not None else random
+    value = round(nominal + gen.uniform(-span, span), decimals)
+    if value == 0:
+        value = 0.0  # Avoid -0.0 in logs/reports.
+    checked = abs(value) if check.get("absolute") else value
+    lower, upper = nominal - tolerance, nominal + tolerance
+    if not (lower <= checked <= upper or math.isclose(checked, lower, rel_tol=0, abs_tol=1e-10)
+            or math.isclose(checked, upper, rel_tol=0, abs_tol=1e-10)):
+        return nominal
+    return value
 
 
 def evaluate(check, sample, now, stale_ms):
@@ -124,6 +158,7 @@ class Backend(QObject):
         # the option of the current run).
         self.step_mode = False
         self.step_run = False
+        self._step_skipped = {}
         self.last_measure_raw = {}  # Raw words of the last runner measurement.
         self.device.bench_completed.connect(self._bench_completed)
         self.device.stm32_snapshot.connect(self._stm32_snapshot)
@@ -256,6 +291,26 @@ class Backend(QObject):
     @property
     def has_meter_bus(self):
         return bool(self.profile.hardware.get('meter_bus'))
+
+    @property
+    def force_absent(self):
+        """RTU-only override: treat every Meter and Adc as ``installed=False``."""
+        return bool(self.device.io_map.force_absent)
+
+    def set_force_absent(self, enabled):
+        """Toggle the RTU-only ``installed=False`` override for all Meter/Adc inputs.
+
+        Never applies in simulation mode; when enabled, takes precedence over
+        ``installed`` declared in ``hardware.py``.
+        """
+        enabled = bool(enabled)
+        if enabled and self.connection_adapter == 'mock' and self.link_open:
+            return False
+        if self.device.io_map.force_absent == enabled:
+            return True
+        self.device.io_map.force_absent = enabled
+        self.changed.emit()
+        return True
 
     def uses_meters(self, tests):
         """True when a test reads a fitted meter of the PC's RS485 bus
@@ -412,7 +467,7 @@ class Backend(QObject):
                            mux_word=io.mux_word(entry) if register else None)
             else:
                 row.update(address=entry['address'], register=entry['register'],
-                           installed=entry.get('installed', True))
+                           installed=io.is_installed(sid))
             rows.append(row)
         return rows
 
@@ -713,6 +768,7 @@ class Backend(QObject):
             return
         self.disconnect_device()
         self.connection_adapter = 'mock'
+        self.device.io_map.force_absent = False
         self.epoch += 1
         self.connection = "Đang xác minh mô phỏng"
         if self.stm32_pending:
@@ -1021,6 +1077,7 @@ class Backend(QObject):
         self.changed.emit()
 
     def _invalidate(self):
+        self._step_skipped = {}
         self.samples = {sid: replace(sample, quality="stale") for sid, sample in self.samples.items()}
         self.signal_model.refresh(self.samples)
         self.samples_changed.emit()
@@ -1283,8 +1340,13 @@ class Backend(QObject):
         # Meters not fitted (installed=False) and manual entries never asked
         # (ask=False) are not read; their checks get the nominal value in
         # _evaluate_step. ADC pins declared installed=False are still read.
+        self._step_skipped = {
+            c["signal"]: self.device.io_map.nominal_source(c["signal"])
+            for c in step["checks"]
+            if c not in manual and self.device.io_map.skips_reading(c["signal"])
+        }
         signals = [c["signal"] for c in step["checks"]
-                   if c not in manual and not self.device.io_map.skips_reading(c["signal"])]
+                   if c not in manual and c["signal"] not in self._step_skipped]
         if not signals:
             return  # Hold step or operator entry only: nothing to read.
         self.bench_token = str(uuid.uuid4())
@@ -1459,7 +1521,9 @@ class Backend(QObject):
             step = self.test["steps"][self.step_index]
             manual = self._manual_checks(step)
             if all(self.samples.get(c["signal"], Sample()).timestamp >= self.capture_after
-                   for c in step["checks"] if c not in manual and not self.device.io_map.skips_reading(c["signal"])):
+                   for c in step["checks"]
+                   if c not in manual and c["signal"] not in self._step_skipped
+                   and not self.device.io_map.skips_reading(c["signal"])):
                 if manual:
                     self._request_manual(step, manual)  # Outputs stay applied while the operator measures.
                 else:
@@ -1564,17 +1628,22 @@ class Backend(QObject):
         operator entry; each is judged at its own capture time."""
         step = self.test["steps"][self.step_index]
         judged = judged or {}
+        skipped = self._step_skipped
+        self._step_skipped = {}
         for check in step["checks"]:
-            source = self.device.io_map.nominal_source(check["signal"])
+            source = self.device.io_map.nominal_source(check["signal"]) or skipped.get(check["signal"])
             extra = {}
             if source:
-                # Meter/ADC declared installed=False or manual entry never asked
-                # (ask=False): the nominal value, quality "default" (not measured).
+                # Meter/ADC declared installed=False: nominal + small in-tolerance
+                # noise; manual entry never asked (ask=False): exact nominal.
+                # Quality stays "default" (not measured).
                 if source == "adc-absent":
                     # Read normally but not judged: keep what the CPU returned.
                     read = judged.get(check["signal"], (self.samples.get(check["signal"]), now))[0]
                     extra["read_value"] = read.value if read else None
-                sample = Sample(check["nominal"], now, "default", source)
+                value = (absent_value(check, self.definitions.get(check["signal"]))
+                         if source in ("meter-absent", "adc-absent") else check["nominal"])
+                sample = Sample(value, now, "default", source)
                 self.samples[check["signal"]] = sample
                 judged = {**judged, check["signal"]: (sample, now)}
             sample, at = judged.get(check["signal"], (self.samples.get(check["signal"]), now))

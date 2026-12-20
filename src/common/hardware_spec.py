@@ -72,7 +72,8 @@ class Meter:
     Value = raw × ``scale`` + ``offset``. ``settle_ms``: wait after the CPU
     executed the last write before reading (meter response time).
     ``installed=False``: the meter is not fitted; it is never read and each
-    check of it records its nominal value, labelled "not measured"."""
+    check of it records its nominal value with small in-tolerance noise,
+    labelled "not measured"."""
     id: str
     label: str
     unit: str
@@ -153,8 +154,9 @@ class Adc:
     register; the runner selects ``mux`` on ``mux_register``/``mux_bank`` before reading). Value = raw × ``scale``
     + ``offset``, per pin, so each pin can be calibrated on its own.
     ``installed=False``: the test drives the outputs, selects the channel and
-    reads the CPU as usual, but each check records its nominal value (quality
-    "default", source "adc-absent") instead of the reading."""
+    reads the CPU as usual, but each check records its nominal value with small
+    in-tolerance noise (quality "default", source "adc-absent") instead of the
+    reading."""
     pin: int
     register: str
     mux: int
