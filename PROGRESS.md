@@ -183,6 +183,15 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
   Chưa build trong Keil, chưa nạp.
 
 ## Lịch sử ngắn
+- 2026-12-19 (báo cáo A45; không đụng phần mềm giá thử): thêm `Bao_cao_A45_Thiet_ke_he_thong.docx` (31 trang, 3 phần, theo skill)
+  và `Hinh_bao_cao_A45/` (13 hình `.drawio` + `.png`, 7 hình cắt từ sơ đồ Altium, 2 ảnh giao diện mô phỏng). Skill thêm
+  `scripts/drawio.py`, tùy chọn `VanBan(nhan_chuong='')`, giữ số và đơn vị cùng dòng. `kiem_tra.py` đạt, đã xem ảnh trang.
+  Cùng ngày: chèn thêm vào bản người dùng đã sửa phần giao diện (Đăng nhập, Tổng quan, Lịch sử, In / Xuất file, Cài đặt, hộp
+  thoại biên bản; Hình 3.6-3.13), 37 trang; bản trước ở `.backup/`. Từ đây sửa trực tiếp file .docx, không dựng lại.
+- 2026-12-19 (skill soạn văn bản; không đụng phần mềm giá thử): thêm `.claude/skills/soan-thao-van-ban/` theo Nghị định
+  30/2020/NĐ-CP + quy ước của người dùng (`SKILL.md`, `references/`, `scripts/vanban.py` dựng .docx, `cap_nhat.py` cập nhật mục
+  lục bằng Word, `kiem_tra.py` kiểm thể thức, `vi_du.py` bài tự thử). Dùng Python base (python-docx, pywin32), không cài gì vào
+  `qt_env`. Thử 5 loại văn bản: `kiem_tra.py` đạt, đã xem ảnh trang.
 - 2026-12-17 (lọc ADC đáp ứng chậm khi đổi nguồn đầu vào bằng tay, PC không ghi lệnh nên bộ lọc không khởi động lại):
   `Inc/adc.h` `ADC_FILTER_ALPHA` 0.01 → 0.1 (ổn định 1 % sau ≈ 5 vòng thay vì ≈ 46 vòng); docs/04, docs/08 mục 7.4.
   Lỗi phần cứng kênh VOL2 (`ADC_MCU2` bị nguồn ngoài giữ 1,65 V, U12 nóng): người dùng đã khắc phục.
