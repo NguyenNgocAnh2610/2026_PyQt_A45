@@ -30,9 +30,11 @@ Báo cáo theo ngày (ảnh chụp tại thời điểm viết, không cập nh�
 |---|---|
 | [bao_cao/2026-11-19_RA_SOAT_TRUOC_CHAY_THAT.md](bao_cao/2026-11-19_RA_SOAT_TRUOC_CHAY_THAT.md) | Rà soát trước khi chạy mạch thật: đủ phần cứng cho 24 bài chưa, hướng mở rộng 4 bo matrix, đề xuất sửa PC/firmware, câu hỏi chờ trả lời |
 | [bao_cao/2026-12-09_KE_HOACH_CHUYEN_DOI_CAU_HINH_C1.md](bao_cao/2026-12-09_KE_HOACH_CHUYEN_DOI_CAU_HINH_C1.md) | Kế hoạch đổi cấu hình 4 file JSON sang `hardware.py` + `tests.yaml` (đã thực hiện 2026-12-10) |
+| [bao_cao/2026-12-20_BAN_GIAO_DU_AN.md](bao_cao/2026-12-20_BAN_GIAO_DU_AN.md) | **Bàn giao cho người mới**: hiện trạng, kết quả chạy mạch thật, cảnh báo, công việc tiếp theo, lộ trình đọc |
 
 ## Thứ tự đọc theo vai trò
 
+- **Người mới tiếp nhận dự án:** [bàn giao 2026-12-20](bao_cao/2026-12-20_BAN_GIAO_DU_AN.md) trước, rồi theo vai trò bên dưới.
 - **Người vận hành:** 05 → (khi cần) 04 mục 10 (bảng đi dây).
 - **Người sửa code PC:** 01 → 03 → 02 (tra khung/thanh ghi khi cần) → 06.
 - **Người đi dây / sửa firmware:** 04 → 02 mục 3 (bản đồ thanh ghi) → 05 mục 1 (hộp thoại Hai mảng STM32 để kiểm).

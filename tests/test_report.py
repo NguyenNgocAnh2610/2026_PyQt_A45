@@ -129,6 +129,23 @@ class ReportContentTests(Helpers):
         self.assertEqual(real['fields']['mo_phong'], '')
         self.assertFalse(real['simulation'])
 
+    def test_adc_readings_replaced_by_the_nominal_are_reported_as_not_measured(self):
+        absent = dict(source='adc-absent', read_value=1.82)
+        session = session_for(self.profile, [
+            attempt('P07', 'Động cơ M1/M2', 'PASS', [measurement('xp1_50', 8.5, 0.2, 8.5, 'PASS', **absent),
+                                                     measurement('xp1_50', -8.5, 0.2, -8.5, 'PASS', 'S02')]),
+            attempt('P08', 'Động cơ M3/M4', 'FAIL', [measurement('xp1_49', 8.5, 0.2, 8.5, 'PASS', **absent),
+                                                     measurement('xp1_49', -8.5, 0.2, 1, 'FAIL', 'S02')]),
+            attempt('P13', 'Quy không', 'PASS', [measurement('xp1_26', 0, 0.2, 0, 'PASS', **absent)]),
+        ], verdict='PASS')
+        rows = [r for r in report_rows(session) if r['kind'] != 'group']
+        self.assertEqual([r['result'] for r in rows], ['Không đo', 'Không đo', 'Đạt', 'Không đạt', 'Không đo',
+                                                       'Không đạt', 'Không đo'])
+        self.assertEqual([rows[1]['value'], rows[4]['value'], rows[6]['value']], ['—'] * 3)
+        self.assertEqual(rows[1]['nominal'], '8.5 V')
+        self.assertEqual(default_info(session, self.settings)['ket_luan'],
+                         'Chưa đủ căn cứ kết luận (3 điểm không đo).')
+
     def test_fields_dates_and_units(self):
         report = build_report(self.a45_session(), FIXED, INFO)
         f = report['fields']

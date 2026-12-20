@@ -85,6 +85,9 @@ Phần mềm cho phép chạy trên COM thật khi đã xác minh CPU (FC03 lúc
    lấy **giá trị danh định** trong `tests.yaml`, chất lượng `default` (nguồn `meter-absent`) và phiên đánh dấu
    `defaults_used` (như ô nhập tay bỏ trống). Không gắn mô-đun nào thì không cần COM đo. Tương tự, `Manual(..., ask=False)`
    (A45: tần số `hz_A/B/C`) không hỏi người vận hành, lấy danh định (nguồn `manual-fixed`).
+   **Kênh ADC** (`Adc(..., installed=False)`, đặt riêng từng chân): khác mô-đun, bài vẫn ghi lệnh, chọn kênh RLMUX và đọc CPU
+   như thường (vẫn kiểm `BootId`/`ModeEcho`); chỉ giá trị đánh giá lấy theo danh định (nguồn `adc-absent`), số đọc thật lưu ở
+   `read_value` trong file phiên. Trang Kiểm tra kênh luôn đọc số thật.
 8. **Bảng kết quả kiểm tra, cột Chi tiết**: PASS ghi "Trong giới hạn", FAIL ghi "Ngoài giới hạn" (cả dòng bài và dòng
    tín hiệu); ERROR/BLOCKED/dừng giữ lý do. Giá trị danh định không đo không ghi thêm ở cột này: phiên lưu `quality`,
    `source` từng số đo và `defaults_used` của phiên (không hiện trên màn hình, mục 7).
@@ -201,12 +204,13 @@ Phiên ghi `step_mode` ở sự kiện `start`. Ghép với chế độ Bằng t
 Từ 2026-12-14 (yêu cầu người dùng), giao diện không hiện các chữ kiểu giữ chỗ/chưa hoàn thiện: không có "mặc định, chưa
 đo", "chưa gắn/chưa lắp", "demo", "chưa chốt", "sẽ được bổ sung". Cụ thể:
 
-- Số đo thay bằng danh định (mô-đun `installed=False`, `Manual(ask=False)`, ô nhập tay bỏ trống) hiện như số đo thường;
+- Số đo thay bằng danh định (mô-đun hoặc `Adc` `installed=False`, `Manual(ask=False)`, ô nhập tay bỏ trống) hiện như số đo thường;
   dấu vết vẫn lưu trong file phiên (`quality: default`, `source`, `defaults_used`).
 - Khung "Quan sát tín hiệu" không còn dữ liệu giả ngẫu nhiên: chỉ vẽ dạng sóng khai báo của giá thử (mục 8).
 - Tín hiệu phần cứng không cung cấp (`status=unsupported`, A45: "Đầu ra xác nhận", "Bảo vệ") không có ô.
 - Trang Cài đặt chỉ liệt kê bài thiếu đặc tả khi thực sự có. Thanh kết nối mô phỏng ghi "Đã nối · Mô phỏng".
-- Biên bản (Excel/PDF) cũng không ghi chú giá trị lấy theo danh định (mục 9).
+- Biên bản (Excel/PDF) cũng không ghi chú giá trị lấy theo danh định (mục 9), **trừ kênh ADC `installed=False`**: cột giá
+  trị đo để "—", kết quả "Không đo"; bài đạt mà còn điểm như vậy cũng ghi "Không đo", kết luận gợi ý "Chưa đủ căn cứ kết luận".
 - Số thập phân dùng **dấu chấm** ở mọi nơi hiển thị và nhập (màn hình, ô nhập tay, ô số, công cụ mô-đun đo, biên bản;
   người dùng 2026-12-15). `apply_theme` đặt vùng số của Qt là dấu chấm, không phân cách hàng nghìn, không theo cài đặt
   vùng của Windows; ô nhập tay từ chối "1,5".

@@ -740,7 +740,7 @@ start() → _next_test() → prepare → [apply → settling → sampling → ev
 **5. Đọc giá trị (`sampling`)**
 - `Backend._measure_stm32` `backend.py:915` tách các `check` thành:
   - tín hiệu nhập tay (`manual` có `ask=True`); `manual` có `ask=False` (A45 `hz_A/B/C` từ 2026-12-14) và mô-đun
-    `installed=False` không đọc, không hỏi: `Stm32IoMap.nominal_source` trả nguồn, `_evaluate_step` ghi giá trị danh định;
+    `installed=False` không đọc, không hỏi (riêng `Adc` `installed=False` vẫn đọc, `Stm32IoMap.skips_reading`): `Stm32IoMap.nominal_source` trả nguồn, `_evaluate_step` ghi giá trị danh định;
   - tín hiệu đọc tự động.
 - Tín hiệu đọc tự động đi vào `Device.bench_measure` `device.py:229`, chia hai nhánh.
 - Bước không có `check` (ví dụ bước `capability: stimulate`) không đọc gì; sang bước sau ngay.

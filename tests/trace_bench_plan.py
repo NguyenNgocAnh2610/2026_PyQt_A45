@@ -64,7 +64,7 @@ class Planner:
     def measure(self, image, step):
         io = self.io
         signals = [c['signal'] for c in step['checks']]
-        absent = {s: io.nominal_source(s) for s in signals if io.nominal_source(s)}
+        absent = {s: io.nominal_source(s) for s in signals if io.skips_reading(s)}
         manual = [s for s in signals if io.input_kind(s) == 'manual' and s not in absent]
         auto = [s for s in signals if s not in manual and s not in absent]
         why = {'meter-absent': 'mô-đun installed=False', 'manual-fixed': 'nhập tay ask=False'}
@@ -82,7 +82,8 @@ class Planner:
                 entry = io.inputs[sid]
                 if entry.get('register'):
                     print(f"      {sid} = int16({entry['register']}, DI {self.cm.read_index(entry['register'])})"
-                          f" × {entry['scale']} + {entry.get('offset', 0)}")
+                          f" × {entry['scale']} + {entry.get('offset', 0)}"
+                          + (' (installed=False: đánh giá bằng giá trị danh định)' if io.nominal_source(sid) else ''))
                 else:
                     print(f'      {sid} = 1 khi FC03 hợp lệ')
         if meters:

@@ -582,15 +582,23 @@ class Stm32IoMap:
         return False
 
     def nominal_source(self, sid):
-        """Why ``sid`` is never measured and its checks record the nominal
-        value: 'meter-absent' (meter not fitted), 'manual-fixed' (manual entry
-        declared ``ask=False``), or None (measured or asked)."""
+        """Why checks of ``sid`` record the nominal value: 'meter-absent'
+        (meter not fitted), 'adc-absent' (ADC pin declared ``installed=False``),
+        'manual-fixed' (manual entry declared ``ask=False``), or None (measured
+        or asked)."""
         entry = self.inputs.get(sid) or {}
         if self.meter_absent(sid):
             return 'meter-absent'
         if entry.get('kind') == 'manual' and not entry.get('ask', True):
             return 'manual-fixed'
+        if entry.get('kind') == 'adc' and not entry.get('installed', True):
+            return 'adc-absent'
         return None
+
+    def skips_reading(self, sid):
+        """True when nothing is read for ``sid``. An ADC pin declared
+        ``installed=False`` is still selected and read like any other."""
+        return self.nominal_source(sid) not in (None, 'adc-absent')
 
     def meter_value(self, sid, raw):
         """Physical value of one meter register word."""

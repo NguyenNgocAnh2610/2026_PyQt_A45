@@ -510,6 +510,7 @@ def _validate_stm32_io(io, signals, cpu_map):
         _require(isinstance(entry.get("signed"), bool), sid, "Thiếu signed")
         _require(_number(entry.get("scale")) and entry["scale"] != 0 and _number(entry.get("offset", 0)), sid,
                  "scale/offset không hợp lệ")
+        _require(isinstance(entry.get("installed", True), bool), sid, "installed phải là True/False")
         mux, bank = entry.get("mux"), entry.get("mux_bank", 0)
         register = entry.get("mux_register", mux_registers[0])
         _require(register in mux_registers, sid, "mux_register phải là một trong mux_registers")

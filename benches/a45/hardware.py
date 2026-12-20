@@ -118,21 +118,25 @@ HARDWARE = Bench(
     #   → danh định scale 0.01, offset 0. Hiệu chuẩn: trang "Kiểm tra kênh" đo vài mức bằng đồng hồ chuẩn, gợi ý
     #   scale/offset; chép cho cả nhóm cùng thanh ghi (cùng một mạch). decimals = số chữ số lẻ khi hiển thị/in.
     #
+    #   installed True = đánh giá bằng số đo ADC đọc từ CPU; False = bài vẫn điều khiển, chọn kênh và đọc CPU như thường
+    #             nhưng lấy giá trị danh định trong tests.yaml thay số đọc (file phiên giữ số đọc thật ở `read_value`,
+    #             nguồn `adc-absent`; biên bản ghi "Không đo"). Đặt riêng từng chân.
+    #
     #   chân XP1  thanh ghi    kênh MUX  cây MUX       scale  offset (V)
     adcs=(
-        Adc(14, 'ADC0_val', mux=0,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(25, 'ADC0_val', mux=2,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(26, 'ADC0_val', mux=4,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(29, 'ADC0_val', mux=6,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(49, 'ADC0_val', mux=8,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(50, 'ADC0_val', mux=10, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(51, 'ADC0_val', mux=12, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(52, 'ADC0_val', mux=14, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(56, 'ADC0_val', mux=16, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(63, 'ADC0_val', mux=18, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732),
-        Adc(34, 'ADC1_val', mux=0,  mux_bank=1, mux_register='MUX2', scale=0.00990166, offset=-0.0173685),
-        Adc(37, 'ADC1_val', mux=2,  mux_bank=1, mux_register='MUX2', scale=0.00990166, offset=-0.0173685),
-        Adc(48, 'ADC1_val', mux=4,  mux_bank=1, mux_register='MUX2', scale=0.00990166, offset=-0.0173685),
+        Adc(14, 'ADC0_val', mux=0,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(25, 'ADC0_val', mux=2,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(26, 'ADC0_val', mux=4,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(29, 'ADC0_val', mux=6,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(49, 'ADC0_val', mux=8,  mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(50, 'ADC0_val', mux=10, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(51, 'ADC0_val', mux=12, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(52, 'ADC0_val', mux=14, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(56, 'ADC0_val', mux=16, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(63, 'ADC0_val', mux=18, mux_bank=0, mux_register='MUX2', scale=0.00992649, offset=-0.133732, installed=False),
+        Adc(34, 'ADC1_val', mux=0,  mux_bank=1, mux_register='MUX2', scale=0.00990166, offset=-0.0173685, installed=False),
+        Adc(37, 'ADC1_val', mux=2,  mux_bank=1, mux_register='MUX2', scale=0.00990166, offset=-0.0173685, installed=False),
+        Adc(48, 'ADC1_val', mux=4,  mux_bank=1, mux_register='MUX2', scale=0.00990166, offset=-0.0173685, installed=False),
     ),
 
     # RLPW (ID 3): RL(k+1) = bit k của Power. RL12 (bit 11) để trống.

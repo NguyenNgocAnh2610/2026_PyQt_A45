@@ -1282,9 +1282,9 @@ class Backend(QObject):
         manual = self._manual_checks(step)
         # Meters not fitted (installed=False) and manual entries never asked
         # (ask=False) are not read; their checks get the nominal value in
-        # _evaluate_step.
+        # _evaluate_step. ADC pins declared installed=False are still read.
         signals = [c["signal"] for c in step["checks"]
-                   if c not in manual and not self.device.io_map.nominal_source(c["signal"])]
+                   if c not in manual and not self.device.io_map.skips_reading(c["signal"])]
         if not signals:
             return  # Hold step or operator entry only: nothing to read.
         self.bench_token = str(uuid.uuid4())
@@ -1459,7 +1459,7 @@ class Backend(QObject):
             step = self.test["steps"][self.step_index]
             manual = self._manual_checks(step)
             if all(self.samples.get(c["signal"], Sample()).timestamp >= self.capture_after
-                   for c in step["checks"] if c not in manual and not self.device.io_map.nominal_source(c["signal"])):
+                   for c in step["checks"] if c not in manual and not self.device.io_map.skips_reading(c["signal"])):
                 if manual:
                     self._request_manual(step, manual)  # Outputs stay applied while the operator measures.
                 else:
@@ -1566,9 +1566,14 @@ class Backend(QObject):
         judged = judged or {}
         for check in step["checks"]:
             source = self.device.io_map.nominal_source(check["signal"])
+            extra = {}
             if source:
-                # Meter not fitted (installed=False) or manual entry never asked
+                # Meter/ADC declared installed=False or manual entry never asked
                 # (ask=False): the nominal value, quality "default" (not measured).
+                if source == "adc-absent":
+                    # Read normally but not judged: keep what the CPU returned.
+                    read = judged.get(check["signal"], (self.samples.get(check["signal"]), now))[0]
+                    extra["read_value"] = read.value if read else None
                 sample = Sample(check["nominal"], now, "default", source)
                 self.samples[check["signal"]] = sample
                 judged = {**judged, check["signal"]: (sample, now)}
@@ -1582,7 +1587,7 @@ class Backend(QObject):
             self.attempt["measurements"].append({**check, "step_id": step["id"], "step_title": step["title"],
                 "value": sample.value if sample else None, "quality": sample.quality if sample else "unknown",
                 "source": sample.source if sample else "", "timestamp": utc_now(), "status": status,
-                "reason": reason})
+                "reason": reason, **extra})
             if status != "ERROR":
                 self.measurement_history[check["signal"]] = {
                     "value": sample.value, "status": status, "test_id": self.test["id"], "step_id": step["id"],

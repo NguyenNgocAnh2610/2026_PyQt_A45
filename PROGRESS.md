@@ -1,6 +1,6 @@
 # Tiến trình phát triển A45
 
-Cập nhật: 2026-12-16. Nhật ký duy nhất của dự án; đọc cùng AGENTS.md trước khi làm.
+Cập nhật: 2026-12-20. Nhật ký duy nhất của dự án; đọc cùng AGENTS.md trước khi làm.
 Chi tiết kỹ thuật nằm trong `docs/` (bản đồ tài liệu: README.md) và `Yeu cau gia thu.md` (yêu cầu phần mềm, bản đồ thanh
 ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc tiếp theo và lịch sử.
 
@@ -46,10 +46,13 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
     chung qua RLMUX 2.
 - **Kết quả mô phỏng tự động A45:** 24/24 PASS, D01 + D02 PASS; mọi word DO sinh ra khớp cột "Lệnh PC" trang Bai_do.
 - **Chưa có / giới hạn:**
-  - Chưa đấu dây theo bảng mới, chưa chạy bài trên mạch thật. Firmware CPU: người dùng đã comment `HMI_processing()`;
-    bản bỏ khối module DI 13–19 (2026-12-14) **chưa nạp**.
-  - DAC: **giới hạn phần cứng** bo CPU (DAC_OUT = V_ref − V(PA4), PA4 0–3,3 V) → chỉ ≈ ±1,65 V; 13 bài ±3 V (P07–P12, P15,
-    P16, P20–P24) cần thêm tầng khuếch đại ≥ ×2 rồi đổi `Dac(scale)`; hiệu chuẩn không đủ.
+  - Đã chạy trên COM thật từ 2026-12-17 (13 phiên, 3 lượt đủ 24 bài ngày 18 và 20/12) nhưng **chưa bài nào được xác nhận
+    đúng**: lượt 20/12 có 22/24 FAIL, P01/P02 PASS chỉ vì 16 mô-đun `installed=False` lấy danh định. Phân tích và việc tiếp
+    theo: `docs/bao_cao/2026-12-20_BAN_GIAO_DU_AN.md` mục 10, 12.
+  - Firmware CPU: đã comment `HMI_processing()` nhưng `Mode ≠ 1` chưa về an toàn (giữ lệnh cuối); cả 6 cờ `USE_*` vẫn = 1;
+    `.hex` build 2026-12-17 10:30, chưa có ghi chép đã nạp hay chưa.
+  - DAC ±3 V cần bo CPU hàn theo phương án 2026-12-16 (G = 3, ±4,35 V; docs/08 mục 7.5); chưa có ghi chép xác nhận đã hàn.
+    `hardware.py` đã có hệ số hiệu chuẩn ADC/DAC (từ 2026-12-17) nhưng không có bảng điểm đo kèm theo.
   - Mô-đun đo: hệ số × 0,01 cho mọi mô-đun, nguồn âm đọc giá trị âm, TS2 1,37 ± 0,2 A cho cả 5 nguồn (nguồn âm so |I|):
     đều tạm. Dòng khởi động = lớn nhất trong 3 s (mô-đun đo hiệu dụng, đáp ứng < 200 ms, không bắt đỉnh thật).
   - Giữa hai bài phần V, an toàn tín hiệu nhả đất 40/41/42 trong chốc lát rồi bài sau đóng lại.
@@ -100,6 +103,10 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
 - Orchestrator: ngân sách mềm trong `.agent-orchestrator/config.json` nhỏ so với mức dùng thật; người dùng quyết định.
 
 ## Kiểm chứng gần nhất
+- 2026-12-20, `Adc(installed=False)`: toàn bộ test 208 chạy, **204 đạt**, 4 FAIL có từ trước (ghi cứng hệ số ADC, dòng dưới). Chưa
+  chạy `installed=False` trên mạch thật.
+- 2026-12-20: toàn bộ test 206 chạy, **201 đạt**, 4 FAIL (test ghi cứng ADC scale 0.01/offset 0, `hardware.py` đã có hệ số
+  hiệu chuẩn; chưa sửa), 1 ERROR phụ thuộc thời gian (`test_stm32_modbus`, chạy riêng đạt).
 - 2026-12-17, `ADC_FILTER_ALPHA` = 0.1: `armcc` biên dịch riêng `adc.c` 0 lỗi; chưa build/nạp project, chưa đo lại trên bo.
 - 2026-12-16, lọc ADC firmware (RC bậc 1 trong vòng lặp chính): `armcc` 5.06 (Keil, cờ như project) biên dịch riêng
   `adc.c`, `main.c` ra thư mục tạm: 0 lỗi (4 cảnh báo có sẵn, biến không dùng). Chưa build/nạp project, chưa chạy trên bo.
@@ -183,6 +190,12 @@ ghi CPU mới); file này chỉ ghi hiện trạng, quyết định, việc ti�
   Chưa build trong Keil, chưa nạp.
 
 ## Lịch sử ngắn
+- 2026-12-20 (`Adc(installed=...)`, yêu cầu người dùng): `installed=False` → bài điều khiển, chọn kênh và đọc CPU như thường,
+  đánh giá bằng danh định (`adc-absent`, số đọc thật ở `read_value`). `hardware_spec.py`, `profiles.py`, `protocol.py`
+  (`nominal_source`, `skips_reading`), `backend._evaluate_step`. Biên bản ghi "Không đo" cho các điểm này (`report.py`; quy tắc in
+  của mô-đun đo và tần số giữ nguyên). A45: 13 chân ghi tường minh `installed=True`, hành vi chưa đổi.
+- 2026-12-20 (bàn giao, theo yêu cầu người dùng; chỉ tài liệu): thêm `docs/bao_cao/2026-12-20_BAN_GIAO_DU_AN.md`, liên kết trong
+  `docs/README.md`. Đối chiếu file phiên, mã firmware và sửa các dòng lỗi thời ở mục "Chưa có / giới hạn". Không sửa mã.
 - 2026-12-19 (báo cáo A45; không đụng phần mềm giá thử): thêm `Bao_cao_A45_Thiet_ke_he_thong.docx` (31 trang, 3 phần, theo skill)
   và `Hinh_bao_cao_A45/` (13 hình `.drawio` + `.png`, 7 hình cắt từ sơ đồ Altium, 2 ảnh giao diện mô phỏng). Skill thêm
   `scripts/drawio.py`, tùy chọn `VanBan(nhan_chuong='')`, giữ số và đơn vị cùng dòng. `kiem_tra.py` đạt, đã xem ảnh trang.

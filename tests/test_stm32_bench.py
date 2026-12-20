@@ -854,6 +854,34 @@ class Stm32RunnerTests(RunnerBase):
         self.assertTrue(attempt.get('defaults_used'))
         self.assertNotIn('dc_u_n10', b.device.io_map.meter_addresses())
 
+    def test_adc_not_installed_drives_and_reads_but_records_nominal(self):
+        # User 2026-12-20: same control and reads, only the judged value is the nominal.
+        def run(absent):
+            profile = fast()
+            for sid in ('xp1_50', 'xp1_49'):
+                profile.hardware['stm32_io']['inputs'][sid]['installed'] = sid not in absent
+            validate_profile(profile)
+            b = self.backend(profile)
+            # Both pins read 1 V too high: FAIL unless the nominal replaces the reading.
+            real = b.device.io_map.decode
+            b.device.io_map.decode = lambda words, sid: real(words, sid) + (1 if sid in ('xp1_50', 'xp1_49') else 0)
+            self.held(b)
+            return [self.run_test(b, t) for t in ('P07', 'P08')]
+
+        (p07, p08), (ref, _) = run({'xp1_50'}), run(set())
+        self.assertEqual((ref['status'], p07['status'], p08['status']), ('FAIL', 'PASS', 'FAIL'))
+        writes = lambda a: [t['writes'] for t in a['transactions']]
+        self.assertEqual(writes(p07), writes(ref))  # Identical control.
+        for m, r in zip(p07['measurements'], ref['measurements']):
+            self.assertEqual((m['value'], m['quality'], m['source']), (m['nominal'], 'default', 'adc-absent'))
+            self.assertAlmostEqual(m['read_value'], r['value'], places=6)  # The CPU was read.
+            self.assertNotIn('read_value', r)
+        self.assertTrue(p07['defaults_used'])
+        broken = fast()
+        broken.hardware['stm32_io']['inputs']['xp1_50']['installed'] = 'no'
+        with self.assertRaises(ProfileError):
+            validate_profile(broken)
+
     def test_manual_entry_declared_not_asked_records_nominal_without_prompt(self):
         # User 2026-12-14: P01 frequencies are not entered; the nominal is recorded.
         profile = fast()

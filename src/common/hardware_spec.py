@@ -151,7 +151,10 @@ class Manual:
 class Adc:
     """One connector pin measured by a CPU ADC register through an RLMUX channel (several pins share one ADC
     register; the runner selects ``mux`` on ``mux_register``/``mux_bank`` before reading). Value = raw × ``scale``
-    + ``offset``, per pin, so each pin can be calibrated on its own."""
+    + ``offset``, per pin, so each pin can be calibrated on its own.
+    ``installed=False``: the test drives the outputs, selects the channel and
+    reads the CPU as usual, but each check records its nominal value (quality
+    "default", source "adc-absent") instead of the reading."""
     pin: int
     register: str
     mux: int
@@ -160,6 +163,7 @@ class Adc:
     scale: float = 0.01
     offset: float = 0
     signed: bool = True
+    installed: bool = True
     unit: str = 'V'
     decimals: int = 3
     group: str = 'Đáp ứng khối'
@@ -174,7 +178,8 @@ class Adc:
 
     def entry(self):
         return dict(kind='adc', register=self.register, signed=self.signed, scale=self.scale, offset=self.offset,
-                    mux_register=self.mux_register, mux=self.mux, mux_bank=self.mux_bank, status=self.status)
+                    mux_register=self.mux_register, mux=self.mux, mux_bank=self.mux_bank, installed=self.installed,
+                    status=self.status)
 
 
 @dataclass(frozen=True)

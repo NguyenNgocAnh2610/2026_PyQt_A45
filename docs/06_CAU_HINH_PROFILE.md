@@ -93,7 +93,7 @@ Thanh ghi mới phải thêm vào firmware và `CpuMap` cùng lúc ([04 Firmware
 | `Meter(id, label, unit, address, scale=0.01, register=14, signed=True, settle_ms=500)` | Mô-đun đo RS485 **PC đọc trực tiếp** trên `meter_bus` (A45) | Xem mục dưới |
 | `MeterLink(id, label)` | Tự kiểm tra: = 1 khi **mọi** `Meter` của bus trả lời | Dùng trong `diagnostics` (A45: D02) |
 | `Manual(id, label, prompt, ask=True, unit='Hz')` | Người vận hành nhập (oxilo…) | Bỏ trống = danh định, chất lượng `default` (chỉ lưu trong file phiên). `ask=False`: không hỏi, mỗi check lấy luôn danh định (nguồn `manual-fixed`); A45 `hz_A/B/C` |
-| `Adc(pin, register, mux, mux_bank=0, mux_register='MUX', scale=0.01, offset=0)` | Một chân giắc đo bằng ADC CPU qua kênh RLMUX (nhiều chân dùng chung một thanh ghi ADC, bộ chạy bài chọn kênh `mux` trước khi đọc; mỗi chân một dòng) | Giá trị = (int16 nếu `signed`) × `scale` + `offset`, riêng từng chân để hiệu chuẩn (trang Kiểm tra kênh gợi ý); bộ (`mux_register`, `mux`, `mux_bank`, thanh ghi) không trùng, kênh khác kênh nghỉ |
+| `Adc(pin, register, mux, mux_bank=0, mux_register='MUX', scale=0.01, offset=0, installed=True)` | Một chân giắc đo bằng ADC CPU qua kênh RLMUX (nhiều chân dùng chung một thanh ghi ADC, bộ chạy bài chọn kênh `mux` trước khi đọc; mỗi chân một dòng) | Giá trị = (int16 nếu `signed`) × `scale` + `offset`, riêng từng chân để hiệu chuẩn (trang Kiểm tra kênh gợi ý); bộ (`mux_register`, `mux`, `mux_bank`, thanh ghi) không trùng, kênh khác kênh nghỉ. `installed=False`: bài vẫn điều khiển, chọn kênh và đọc CPU như thường, nhưng đánh giá bằng danh định của `tests.yaml` (chất lượng `default`, nguồn `adc-absent`, số CPU đọc được lưu ở `read_value`); biên bản ghi "Không đo" |
 | `Relay(id, label, bits, register='Power')` | Rơ-le nguồn/lệnh bật-tắt; cũng dùng cho bit lệnh trên thanh ghi khác (`DOUT` bit 5 = CPU OUT6; `DataO4` = bộ tạo xung) | `bits` số nguyên = một rơ-le, tuple = các bit đặt/xóa cùng nhau (3 pha, hoặc word tần số xung `0xA710` = bit 4, 8, 9, 10, 13, 15). Đặt khi giá trị = `on_value` (1), nhả bằng `off_value` (0) hoặc `null`. Không hai output chung một bit |
 
 `Meter`, `Module`, `Manual`, `Status`, `Link` có `decimals`, `group` để hiển thị; số đo có `unit`.
@@ -259,8 +259,8 @@ Bước tự đánh số `S01`, `S02`… theo thứ tự (ID lưu trong kết qu
 - `absolute: true`: so `|số đo|` (chấp nhận cả hai dấu, ví dụ P20).
 - `nominal` hoặc `tolerance` = `null` → "Chưa đánh giá", không bao giờ PASS.
 - Mẫu thiếu, lỗi hoặc hết hạn → ERROR. Mẫu phải mới hơn thời điểm hết chờ ổn định.
-- Giá trị danh định thay số đo (nhập tay bỏ trống, `Manual(ask=False)`, mô-đun `installed=False`): ghi `nominal` với
-  chất lượng `default` và `source` (`manual-default`/`manual-fixed`/`meter-absent`), vẫn đánh giá; lý do (cột Chi tiết)
+- Giá trị danh định thay số đo (nhập tay bỏ trống, `Manual(ask=False)`, mô-đun hoặc `Adc` `installed=False`): ghi `nominal` với
+  chất lượng `default` và `source` (`manual-default`/`manual-fixed`/`meter-absent`/`adc-absent`), vẫn đánh giá; lý do (cột Chi tiết)
   chỉ "Trong giới hạn"/"Ngoài giới hạn"; phiên có `defaults_used: true`; màn hình không ghi thêm gì ([05](05_VAN_HANH_GIAO_DIEN.md) mục 7).
 - `basis`: nguồn gốc dung sai/dấu, bắt buộc ghi khi giá trị do người dùng chỉ định tạm.
 - Chỉ hỗ trợ dải đối xứng; dải lệch hay so sánh hai tín hiệu cần sửa mã.
